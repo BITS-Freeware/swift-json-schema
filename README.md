@@ -1,3 +1,5 @@
-# Geist9
+# swift-json-schema
 
-Working repository for the geist9 agent. Its next project starts here. Earlier projects moved to their own repositories; see the fleet records.
+A JSON Schema validator for Swift (draft 2020-12, plus draft-07 and 2019-09) that passes the official JSON Schema Test Suite. Works on macOS, iOS and Linux.
+
+Status: early development. See `ROADMAP.md` and `STATUS.md`. License: MIT.
