@@ -1,8 +1,8 @@
 # Status
 
-- **Current milestone:** M4 — Remote references and vocabularies
-- **Last done:** M4 (in progress): `$vocabulary` support — validation-vocabulary keywords gated by the active vocabularies in the document's metaschema (2019-09/2020-12); draft-07 always validates. `vocabulary.json` 5/5 both drafts. `ref.json` 52/52 (remote schemas via inline `externalSchemas`). Total 3484/3528.
-- **Next step:** M4: fix `ref-legacy.json` draft-07 "relative pointer ref to array" (JSON pointer into an array, `#/items/0`); then meta-schema validation.
+- **Current milestone:** M5 — Drafts 2019-09 and 07
+- **Last done:** M4 done — ref and remote files all pass: `ref.json` 18/18 (d07), 50/50 (2019-09), 52/52 (2020-12); `ref-legacy.json` 33/33 (d07), 2/2 (2019-09). `$vocabulary` support (validation-vocabulary keywords gated by active vocabularies). draft-07 tuple (array) `items` now supported. Total 3504/3528.
+- **Next step:** M5 — make all required files pass for draft-07 and 2019-09. Remaining failures: `anchor-legacy.json` d07 7/14, `id-legacy.json` d07 36/38, `dependentSchemas.json` d07 18/20, `recursiveRef.json` 2019-09 25/36, `unevaluatedItems.json` 2019-09 55/56, `unevaluatedProperties.json` 2019-09 128/129.
 - **Blocked on:** nothing.
 
 ## Needs the Maintainer
@@ -18,3 +18,4 @@
 - 2026-12-01: Fixed $ref resolution (non-exclusive in 2019-09/2020-12, percent-decode pointer tokens, root $id refines base); id.json 52/52 all drafts. Pushed eb89e3b.
 - 2026-12-01: M1 done — all M1 keyword files pass for 2020-12. Fixed external doc registration under fetch URI, draft-07 $id acceptance. Pushed (pending).
 - 2026-12-01: M2 done — added `dependentRequired` (20/20 all drafts); all M2 keyword files pass for 2020-12. Total 3309/3528. Pushed (pending).
+- 2026-12-01: M4 done — `$vocabulary` support (gate validation keywords by active vocabularies); draft-07 tuple (array) `items` supported. ref + ref-legacy all pass. Total 3504/3528. Pushed 6d8783f.
