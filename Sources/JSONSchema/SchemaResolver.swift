@@ -27,9 +27,9 @@ public struct SchemaResolver: Sendable {
 
     public init(root: JSONValue, external: [String: JSONValue] = [:], dialect: SchemaDialect) {
         self.dialect = dialect
-        register(root: root, base: Self.defaultBase)
+        register(root: root, initialBase: Self.defaultBase)
         for (uri, schema) in external {
-            register(root: schema, base: uri)
+            register(root: schema, initialBase: uri)
         }
     }
 
@@ -77,29 +77,45 @@ public struct SchemaResolver: Sendable {
         return anchors[docBase]?[fragment]
     }
 
-    private mutating func register(root: JSONValue, base: String) {
-        walk(root, currentBase: base, pointer: "")
-    }
-
-    private mutating func walk(_ schema: JSONValue, currentBase: String, pointer: String) {
-        let nodeBase = base(for: schema, in: currentBase)
-        let node = Node(schema: schema, base: nodeBase)
+    private mutating func register(root: JSONValue, initialBase: String) {
+        let nodeBase = base(for: root, in: initialBase)
+        let node = Node(schema: root, base: nodeBase)
         baseToNode[nodeBase] = node
-        // Register an anchor if present.
-        if let anchor = schema["$anchor"], case .string(let name) = anchor {
+        if let anchor = root["$anchor"], case .string(let name) = anchor {
             anchors[nodeBase, default: [:]][name] = node
         }
-        // Recurse into object values and array elements.
+        walkChildren(root, currentBase: nodeBase)
+    }
+
+    /// Recurses into `schema`'s children. A child that carries the dialect's
+    /// id keyword establishes a new base; only such children (and the root)
+    /// are recorded in `baseToNode`, so a base URI always maps to the node
+    /// that *establishes* it, not to every node that happens to inherit it.
+    private mutating func walkChildren(_ schema: JSONValue, currentBase: String) {
         switch schema {
         case .object(let entries):
-            for (key, value) in entries {
-                let escaped = key.replacingOccurrences(of: "~", with: "~0")
-                    .replacingOccurrences(of: "/", with: "~1")
-                walk(value, currentBase: nodeBase, pointer: pointer + "/" + escaped)
+            for (_, value) in entries {
+                let nodeBase = base(for: value, in: currentBase)
+                let node = Node(schema: value, base: nodeBase)
+                if nodeBase != currentBase {
+                    baseToNode[nodeBase] = node
+                }
+                if let anchor = value["$anchor"], case .string(let name) = anchor {
+                    anchors[nodeBase, default: [:]][name] = node
+                }
+                walkChildren(value, currentBase: nodeBase)
             }
         case .array(let elements):
-            for (i, element) in elements.enumerated() {
-                walk(element, currentBase: nodeBase, pointer: pointer + "/" + String(i))
+            for element in elements {
+                let nodeBase = base(for: element, in: currentBase)
+                let node = Node(schema: element, base: nodeBase)
+                if nodeBase != currentBase {
+                    baseToNode[nodeBase] = node
+                }
+                if let anchor = element["$anchor"], case .string(let name) = anchor {
+                    anchors[nodeBase, default: [:]][name] = node
+                }
+                walkChildren(element, currentBase: nodeBase)
             }
         default:
             break
@@ -115,10 +131,10 @@ public struct SchemaResolver: Sendable {
             switch current.schema {
             case .object(let entries):
                 guard let entry = entries.first(where: { $0.0 == token }) else { return nil }
-                current = Node(schema: entry.1, base: current.base)
+                current = Node(schema: entry.1, base: base(for: entry.1, in: current.base))
             case .array(let elements):
                 guard let i = Int(token), i < elements.count else { return nil }
-                current = Node(schema: elements[i], base: current.base)
+                current = Node(schema: elements[i], base: base(for: elements[i], in: current.base))
             default:
                 return nil
             }
