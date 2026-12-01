@@ -24,6 +24,15 @@ struct Dialect: Equatable {
     let name: String
     /// The numeric version used by `compatibility` markers.
     let version: Int
+
+    /// The library dialect this test dialect maps to.
+    var schemaDialect: SchemaDialect {
+        switch version {
+        case 7: return .draft07
+        case 2019: return .v2019_09
+        default: return .v2020_12
+        }
+    }
 }
 
 enum Conformance {
@@ -155,7 +164,6 @@ enum Conformance {
     /// Runs the whole suite and returns a report string.
     static func run() throws -> String {
         let files = try loadFiles()
-        let validator = Validator()
         var lines: [String] = []
         lines.append("JSON Schema Test Suite (vendored) — conformance report")
         var grandTotal = 0
@@ -167,9 +175,11 @@ enum Conformance {
                 for testCase in file.cases {
                     guard isCompatible(testCase.compatibility, with: dialect) else { continue }
                     if testCase.tags.contains(where: unsupportedTags.contains) { continue }
+                    let resolver = SchemaResolver(root: testCase.schema, external: testCase.externalSchemas, dialect: dialect.schemaDialect)
+                    let validator = Validator(resolver: resolver, dialect: dialect.schemaDialect)
                     for test in testCase.tests {
                         total += 1
-                        let actual = validator.validate(instance: test.data, schema: testCase.schema)
+                        let actual = validator.validate(test.data, schema: testCase.schema, base: SchemaResolver.defaultBase)
                         if actual == test.valid { passed += 1 }
                     }
                 }
@@ -223,15 +233,16 @@ extension Conformance {
     /// dialects). Empty when everything passes.
     static func failures(in requiredFiles: [String]) throws -> [String] {
         let files = try loadFiles()
-        let validator = Validator()
         var lines: [String] = []
         for file in files where requiredFiles.contains(file.name) {
             for dialect in dialects {
                 for testCase in file.cases {
                     guard isCompatible(testCase.compatibility, with: dialect) else { continue }
                     if testCase.tags.contains(where: unsupportedTags.contains) { continue }
+                    let resolver = SchemaResolver(root: testCase.schema, external: testCase.externalSchemas, dialect: dialect.schemaDialect)
+                    let validator = Validator(resolver: resolver, dialect: dialect.schemaDialect)
                     for test in testCase.tests {
-                        let actual = validator.validate(instance: test.data, schema: testCase.schema)
+                        let actual = validator.validate(test.data, schema: testCase.schema, base: SchemaResolver.defaultBase)
                         if actual != test.valid {
                             lines.append("\(file.name) [\(dialect.name)] \(testCase.description) / \(test.description): expected \(test.valid), got \(actual)")
                         }
