@@ -41,14 +41,28 @@ public struct SchemaResolver: Sendable {
     /// The base URI in effect at the root of `schema`.
     ///
     /// If `schema` has the dialect's id keyword, that is the base; otherwise
-    /// the caller's base.
+    /// the caller's base. A fragment-only id (e.g. `#foo`) does not change the
+    /// document base; it registers the node as an anchor in the current
+    /// document, so the base stays `currentBase`.
     public func base(for schema: JSONValue, in currentBase: String) -> String {
         for kw in dialect.idKeywords {
             if let id = schema[kw], case .string(let s) = id {
+                if s.hasPrefix("#") { return currentBase }
                 return resolveURI(s, against: currentBase)
             }
         }
         return currentBase
+    }
+
+    /// The anchor name established by a fragment-only id (e.g. `#foo`), or
+    /// nil if the schema does not carry one.
+    func fragmentAnchor(of schema: JSONValue) -> String? {
+        for kw in dialect.idKeywords {
+            if let id = schema[kw], case .string(let s) = id, s.hasPrefix("#"), s.count > 1 {
+                return String(s.dropFirst())
+            }
+        }
+        return nil
     }
 
     /// Resolves `ref` against `base` and returns the target schema node.
@@ -198,6 +212,9 @@ public struct SchemaResolver: Sendable {
         if let anchor = root["$anchor"], case .string(let name) = anchor {
             anchors[nodeBase, default: [:]][name] = node
         }
+        if let name = fragmentAnchor(of: root) {
+            anchors[nodeBase, default: [:]][name] = node
+        }
         if let anchor = root["$dynamicAnchor"], case .string(let name) = anchor {
             dynamicAnchors[nodeBase, default: [:]][name] = node
         }
@@ -223,6 +240,9 @@ public struct SchemaResolver: Sendable {
                 if let anchor = value["$anchor"], case .string(let name) = anchor {
                     anchors[nodeBase, default: [:]][name] = node
                 }
+                if let name = fragmentAnchor(of: value) {
+                    anchors[nodeBase, default: [:]][name] = node
+                }
                 if let anchor = value["$dynamicAnchor"], case .string(let name) = anchor {
                     dynamicAnchors[nodeBase, default: [:]][name] = node
                 }
@@ -239,6 +259,9 @@ public struct SchemaResolver: Sendable {
                     baseToNode[nodeBase] = node
                 }
                 if let anchor = element["$anchor"], case .string(let name) = anchor {
+                    anchors[nodeBase, default: [:]][name] = node
+                }
+                if let name = fragmentAnchor(of: element) {
                     anchors[nodeBase, default: [:]][name] = node
                 }
                 if let anchor = element["$dynamicAnchor"], case .string(let name) = anchor {

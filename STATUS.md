@@ -1,8 +1,8 @@
 # Status
 
-- **Current milestone:** M5 — Drafts 2019-09 and 07
-- **Last done:** 2019-09 `$recursiveRef`/`$recursiveAnchor` implemented (nearest-anchor dynamic-scope resolution). `recursiveRef.json` 2019-09 now 36/36; also fixed `unevaluatedItems.json` 2019-09 (56/56) and `unevaluatedProperties.json` 2019-09 (129/129). Total 3517/3528.
-- **Next step:** M5 — remaining failures are all draft-07: `anchor-legacy.json` d07 7/14, `id-legacy.json` d07 36/38, `dependentSchemas.json` d07 18/20.
+- **Current milestone:** M6 — Formats and output
+- **Last done:** M5 done — all required files pass for draft-07, 2019-09 and 2020-12. Fixed fragment-only `$id` anchors (anchor-legacy 14/14), sibling `$id`/`$ref` base-URI rule (id-legacy 38/38, id.json 52/52 all drafts), draft-07 boolean `dependencies` schemas. Total 3528/3528.
+- **Next step:** M6 — optional `format` assertions behind an option (date-time, email, ipv4/6, uri, uuid, rest), then flag/basic/detailed output formats.
 - **Blocked on:** nothing.
 
 ## Needs the Maintainer
@@ -20,3 +20,4 @@
 - 2026-12-01: M2 done — added `dependentRequired` (20/20 all drafts); all M2 keyword files pass for 2020-12. Total 3309/3528. Pushed (pending).
 - 2026-12-01: M4 done — `$vocabulary` support (gate validation keywords by active vocabularies); draft-07 tuple (array) `items` supported. ref + ref-legacy all pass. Total 3504/3528. Pushed 6d8783f.
 - 2026-12-01: 2019-09 `$recursiveRef`/`$recursiveAnchor` implemented (nearest-anchor dynamic-scope resolution). recursiveRef 36/36, unevaluatedItems 56/56, unevaluatedProperties 129/129. Total 3517/3528. Pushed 14bbb25.
+- 2026-12-01: M5 done — draft-07 boolean `dependencies` schemas, fragment-only `$id` anchor registration, sibling `$id`/`$ref` base-URI rule (fragment-only refs resolve against node base, doc-part refs against parent base). Total 3528/3528. Pushed (pending).
