@@ -1,8 +1,8 @@
 # Status
 
-- **Current milestone:** M3 — Unevaluated and dynamic references
-- **Last done:** M2 done (2026-12-01): all M2 keyword files pass for 2020-12 (type, enum, const, numeric, string, array, object keywords). Added `dependentRequired` (was missing; 14/20 → 20/20 all drafts). Total 3309/3528.
-- **Next step:** M3: `unevaluatedItems` (44/71), `unevaluatedProperties` (83/129), `dynamicRef` (25/44) for 2020-12; annotation collection.
+- **Current milestone:** M4 — Remote references and vocabularies
+- **Last done:** M3 done (2026-12-01): `unevaluatedItems` 71/71, `unevaluatedProperties` 129/129, `dynamicRef` 44/44 for 2020-12. Added `$dynamicRef`/`$dynamicAnchor` with dynamic-scope tracking (outermost-first, per-subschema `$id` base) and the bookend rule. Total 3482/3528.
+- **Next step:** M4: pluggable schema loader (suite `remotes/` from disk), `$vocabulary`, meta-schema validation.
 - **Blocked on:** nothing.
 
 ## Needs the Maintainer

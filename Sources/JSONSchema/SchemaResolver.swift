@@ -22,6 +22,8 @@ public struct SchemaResolver: Sendable {
     private var baseToNode: [String: Node] = [:]
     /// (base URI, anchor) -> the node carrying that anchor at that base.
     private var anchors: [String: [String: Node]] = [:]
+    /// (base URI, dynamic anchor) -> the node carrying that dynamic anchor.
+    private var dynamicAnchors: [String: [String: Node]] = [:]
     /// The dialect, which decides which keyword changes the base URI.
     private let dialect: SchemaDialect
 
@@ -75,7 +77,59 @@ public struct SchemaResolver: Sendable {
             // JSON pointer.
             return pointer(doc, fragment: fragment)
         }
-        // Anchor.
+        // Anchor. A `$ref` may point at either a `$anchor` or a
+        // `$dynamicAnchor` (2020-12); the dynamic anchor is the fallback.
+        return anchors[docBase]?[fragment] ?? dynamicAnchors[docBase]?[fragment]
+    }
+
+    /// Resolves a `$dynamicRef` (2020-12). `dynamicScope` is the ordered list
+    /// of base URIs of the schema resources on the current evaluation path,
+    /// outermost first (the root resource first, the innermost last).
+    ///
+    /// - A JSON-pointer fragment resolves like a normal `$ref` (the dynamic
+    ///   scope is ignored).
+    /// - An anchor fragment resolves to the `$dynamicAnchor` of that name in
+    ///   the **outermost** schema resource of the dynamic scope that defines
+    ///   it (the spec: "start at the outermost dynamic scope and traverse
+    ///   inward, stopping when we find a matching `$dynamicAnchor`"). If no
+    ///   dynamic anchor matches, it behaves like a normal `$ref` to an
+    ///   `$anchor`.
+    /// - A fragmentless ref resolves the document root like a normal `$ref`.
+    public func resolveDynamic(_ ref: String, against base: String, dynamicScope: [String]) -> Node? {
+        let hashIndex = ref.firstIndex(of: "#")
+        let (docPart, fragment): (String, String)
+        if let hi = hashIndex {
+            docPart = String(ref[..<hi])
+            fragment = String(ref[ref.index(after: hi)...])
+        } else {
+            docPart = ref
+            fragment = ""
+        }
+        let docBase: String
+        if docPart.isEmpty {
+            docBase = base
+        } else {
+            docBase = resolveURI(docPart, against: base)
+        }
+        guard let doc = baseToNode[docBase] else { return nil }
+        if fragment.isEmpty {
+            return doc
+        }
+        if fragment.hasPrefix("/") {
+            return pointer(doc, fragment: fragment)
+        }
+        // Anchor fragment: the docBase resource must itself define the
+        // matching $dynamicAnchor (the "bookend" rule). If it does, search
+        // the dynamic scope outermost-first; the outermost matching
+        // $dynamicAnchor wins. If it doesn't, behave like a normal $ref to
+        // the $anchor in the docBase resource.
+        if dynamicAnchors[docBase]?[fragment] != nil {
+            for scopeBase in dynamicScope {
+                if let node = dynamicAnchors[scopeBase]?[fragment] {
+                    return node
+                }
+            }
+        }
         return anchors[docBase]?[fragment]
     }
 
@@ -91,6 +145,9 @@ public struct SchemaResolver: Sendable {
         }
         if let anchor = root["$anchor"], case .string(let name) = anchor {
             anchors[nodeBase, default: [:]][name] = node
+        }
+        if let anchor = root["$dynamicAnchor"], case .string(let name) = anchor {
+            dynamicAnchors[nodeBase, default: [:]][name] = node
         }
         walkChildren(root, currentBase: nodeBase)
     }
@@ -111,6 +168,9 @@ public struct SchemaResolver: Sendable {
                 if let anchor = value["$anchor"], case .string(let name) = anchor {
                     anchors[nodeBase, default: [:]][name] = node
                 }
+                if let anchor = value["$dynamicAnchor"], case .string(let name) = anchor {
+                    dynamicAnchors[nodeBase, default: [:]][name] = node
+                }
                 walkChildren(value, currentBase: nodeBase)
             }
         case .array(let elements):
@@ -122,6 +182,9 @@ public struct SchemaResolver: Sendable {
                 }
                 if let anchor = element["$anchor"], case .string(let name) = anchor {
                     anchors[nodeBase, default: [:]][name] = node
+                }
+                if let anchor = element["$dynamicAnchor"], case .string(let name) = anchor {
+                    dynamicAnchors[nodeBase, default: [:]][name] = node
                 }
                 walkChildren(element, currentBase: nodeBase)
             }

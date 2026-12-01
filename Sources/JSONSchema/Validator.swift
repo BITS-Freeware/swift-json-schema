@@ -1,10 +1,30 @@
 import Foundation
 
+/// Tracks which parts of the current instance node have been evaluated by
+/// applicators at this node. `unevaluatedProperties` and `unevaluatedItems`
+/// consult this to decide which properties/items are "unevaluated".
+///
+/// A property key is marked evaluated when an applicator at this node
+/// (`properties`, `patternProperties`, `additionalProperties`, `allOf`,
+/// `anyOf`, `oneOf`, `if`/`then`/`else`, `$ref`, `dependentSchemas`) validates
+/// it. An item index is marked evaluated when an array applicator at this node
+/// (`prefixItems`, `items`, `allOf`, `anyOf`, `oneOf`, `if`/`then`/`else`,
+/// `$ref`) validates it. `not` never contributes.
+struct Evaluated: Sendable {
+    var properties: Set<String> = []
+    var items: Set<Int> = []
+
+    mutating func merge(_ other: Evaluated) {
+        properties.formUnion(other.properties)
+        items.formUnion(other.items)
+    }
+}
+
 /// Validates a JSON value against a JSON Schema.
 ///
-/// The validator is stateless except for a recursion guard. It carries the
-/// base URI in effect at each schema node so that `$ref` and the dialect's
-/// id keyword resolve correctly.
+/// The validator threads an `Evaluated` state through the recursion so that
+/// `unevaluatedProperties`/`unevaluatedItems` can see which keys/indices were
+/// already covered by sibling applicators at the same instance node.
 public struct Validator: Sendable {
     let resolver: SchemaResolver
     let dialect: SchemaDialect
@@ -19,11 +39,17 @@ public struct Validator: Sendable {
     /// that refines `base` for the whole document.
     public func validate(_ instance: JSONValue, schema: JSONValue, base: String) -> Bool {
         let effectiveBase = resolver.base(for: schema, in: base)
-        return validate(instance, schema: schema, base: effectiveBase, depth: 0)
+        var evaluated = Evaluated()
+        // The dynamic scope starts with the root resource's base (outermost).
+        return validate(instance, schema: schema, base: effectiveBase, depth: 0, evaluated: &evaluated, dynamicScope: [effectiveBase])
     }
 
     /// Guards against infinite recursion from circular `$ref`s.
-    private func validate(_ instance: JSONValue, schema: JSONValue, base: String, depth: Int) -> Bool {
+    ///
+    /// `dynamicScope` is the ordered list of base URIs of the schema resources
+    /// on the current evaluation path, outermost first; its last element is
+    /// `base` (the resource containing `schema`). It is used by `$dynamicRef`.
+    private func validate(_ instance: JSONValue, schema: JSONValue, base: String, depth: Int, evaluated: inout Evaluated, dynamicScope: [String]) -> Bool {
         if depth > 256 { return false }
         let nextDepth = depth + 1
 
@@ -38,52 +64,132 @@ public struct Validator: Sendable {
         }
 
         // `$ref` is handled first. In 2020-12 it applies alongside sibling
-        // keywords; in 2019-09 and draft-07 it is exclusive.
+        // keywords; in 2019-09 and draft-07 it is exclusive. The referenced
+        // schema applies to the same instance, so it shares `evaluated`.
+        // Following a reference is, for dynamic-scope purposes, no different
+        // from descending into a subschema: if the target is in a different
+        // resource, its base is pushed onto the dynamic scope.
         if let ref = schema["$ref"], case .string(let refStr) = ref {
             guard let target = resolver.resolve(refStr, against: base) else {
                 return false
             }
-            let refResult = validate(instance, schema: target.schema, base: target.base, depth: nextDepth)
+            let targetScope = target.base == base ? dynamicScope : dynamicScope + [target.base]
+            let refResult = validate(instance, schema: target.schema, base: target.base, depth: nextDepth, evaluated: &evaluated, dynamicScope: targetScope)
             if dialect.refIsExclusive {
                 return refResult
             }
-            // 2020-12: also apply the sibling keywords.
-            return refResult && validateKeywords(instance, schema: schema, base: base, depth: nextDepth, skipRef: true)
+            // 2020-12: also apply the sibling keywords. They stay in the
+            // referencing resource, so they keep the original dynamic scope.
+            return refResult && validateKeywords(instance, schema: schema, base: base, depth: nextDepth, skipRef: true, evaluated: &evaluated, dynamicScope: dynamicScope)
         }
 
-        return validateKeywords(instance, schema: schema, base: base, depth: nextDepth)
+        // `$dynamicRef` (2020-12 only). It resolves to the outermost matching
+        // `$dynamicAnchor` in the dynamic scope, falling back to a normal
+        // `$anchor` lookup. Like `$ref` in 2020-12 it applies alongside
+        // sibling keywords, which stay in the referencing resource.
+        if dialect == .v2020_12, let dynRef = schema["$dynamicRef"], case .string(let dynRefStr) = dynRef {
+            guard let target = resolver.resolveDynamic(dynRefStr, against: base, dynamicScope: dynamicScope) else {
+                return false
+            }
+            let targetScope = target.base == base ? dynamicScope : dynamicScope + [target.base]
+            let dynResult = validate(instance, schema: target.schema, base: target.base, depth: nextDepth, evaluated: &evaluated, dynamicScope: targetScope)
+            return dynResult && validateKeywords(instance, schema: schema, base: base, depth: nextDepth, skipRef: true, evaluated: &evaluated, dynamicScope: dynamicScope)
+        }
+
+        return validateKeywords(instance, schema: schema, base: base, depth: nextDepth, evaluated: &evaluated, dynamicScope: dynamicScope)
     }
 
     /// Applies every keyword in `schema` except `$ref` (unless `skipRef` is
     /// false, in which case `$ref` is included too).
-    private func validateKeywords(_ instance: JSONValue, schema: JSONValue, base: String, depth: Int, skipRef: Bool = false) -> Bool {
+    ///
+    /// `dynamicScope` is the ordered list of base URIs of the schema resources
+    /// on the current evaluation path, outermost first; its last element is
+    /// `base`. Descending into a subschema in a different resource pushes that
+    /// resource's base onto the scope.
+    private func validateKeywords(_ instance: JSONValue, schema: JSONValue, base: String, depth: Int, skipRef: Bool = false, evaluated: inout Evaluated, dynamicScope: [String]) -> Bool {
         // $ref (only reached when not exclusive, or via the non-ref path).
         if !skipRef, let ref = schema["$ref"], case .string(let refStr) = ref {
             guard let target = resolver.resolve(refStr, against: base) else { return false }
-            return validate(instance, schema: target.schema, base: target.base, depth: depth)
+            let targetScope = target.base == base ? dynamicScope : dynamicScope + [target.base]
+            return validate(instance, schema: target.schema, base: target.base, depth: depth, evaluated: &evaluated, dynamicScope: targetScope)
         }
 
         // Composition.
+        //
+        // Each composition subschema validates the same instance but starts
+        // from a fresh evaluated set, so a sibling `unevaluated*` inside one
+        // branch cannot see what another branch evaluated ("cousins"). The
+        // composition keyword as a whole merges the evaluated state of its
+        // subschemas into this node's set, so a `unevaluated*` at the parent
+        // level sees what the composition evaluated. `anyOf`/`oneOf` merge
+        // only the matching branches. `if` always contributes; `then`/`else`
+        // contribute when they run. `not` never contributes.
         if let allOf = schema["allOf"], case .array(let schemas) = allOf {
-            for s in schemas where !validate(instance, schema: s, base: base, depth: depth) { return false }
+            for s in schemas {
+                let childBase = resolver.base(for: s, in: base)
+                let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                var sub = Evaluated()
+                if !validate(instance, schema: s, base: childBase, depth: depth, evaluated: &sub, dynamicScope: childScope) { return false }
+                evaluated.merge(sub)
+            }
         }
         if let anyOf = schema["anyOf"], case .array(let schemas) = anyOf {
-            if !schemas.contains(where: { validate(instance, schema: $0, base: base, depth: depth) }) { return false }
+            var anyValid = false
+            for s in schemas {
+                let childBase = resolver.base(for: s, in: base)
+                let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                var sub = Evaluated()
+                if validate(instance, schema: s, base: childBase, depth: depth, evaluated: &sub, dynamicScope: childScope) {
+                    anyValid = true
+                    evaluated.merge(sub)
+                }
+            }
+            if !anyValid { return false }
         }
         if let oneOf = schema["oneOf"], case .array(let schemas) = oneOf {
-            let count = schemas.filter { validate(instance, schema: $0, base: base, depth: depth) }.count
+            var count = 0
+            for s in schemas {
+                let childBase = resolver.base(for: s, in: base)
+                let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                var sub = Evaluated()
+                if validate(instance, schema: s, base: childBase, depth: depth, evaluated: &sub, dynamicScope: childScope) {
+                    count += 1
+                    evaluated.merge(sub)
+                }
+            }
             if count != 1 { return false }
         }
         if let not = schema["not"] {
-            if validate(instance, schema: not, base: base, depth: depth) { return false }
+            // `not` validates against a throwaway copy and discards the
+            // evaluated state: it never contributes to `unevaluated*`.
+            let childBase = resolver.base(for: not, in: base)
+            let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+            var sub = Evaluated()
+            if validate(instance, schema: not, base: childBase, depth: depth, evaluated: &sub, dynamicScope: childScope) { return false }
         }
         if let ifSchema = schema["if"] {
-            if validate(instance, schema: ifSchema, base: base, depth: depth) {
+            let ifBase = resolver.base(for: ifSchema, in: base)
+            let ifScope = ifBase == base ? dynamicScope : dynamicScope + [ifBase]
+            var ifSub = Evaluated()
+            let ifValid = validate(instance, schema: ifSchema, base: ifBase, depth: depth, evaluated: &ifSub, dynamicScope: ifScope)
+            // `if` contributes to the evaluated set only when it validates
+            // successfully; a failed `if` does not mark its applicators as
+            // evaluated.
+            if ifValid {
+                evaluated.merge(ifSub)
                 if let then = schema["then"] {
-                    if !validate(instance, schema: then, base: base, depth: depth) { return false }
+                    let thenBase = resolver.base(for: then, in: base)
+                    let thenScope = thenBase == base ? dynamicScope : dynamicScope + [thenBase]
+                    var thenSub = Evaluated()
+                    if !validate(instance, schema: then, base: thenBase, depth: depth, evaluated: &thenSub, dynamicScope: thenScope) { return false }
+                    evaluated.merge(thenSub)
                 }
             } else if let elseSchema = schema["else"] {
-                if !validate(instance, schema: elseSchema, base: base, depth: depth) { return false }
+                let elseBase = resolver.base(for: elseSchema, in: base)
+                let elseScope = elseBase == base ? dynamicScope : dynamicScope + [elseBase]
+                var elseSub = Evaluated()
+                if !validate(instance, schema: elseSchema, base: elseBase, depth: depth, evaluated: &elseSub, dynamicScope: elseScope) { return false }
+                evaluated.merge(elseSub)
             }
         }
 
@@ -92,8 +198,11 @@ public struct Validator: Sendable {
             if let properties = schema["properties"], case .object(let props) = properties {
                 for (key, propSchema) in props {
                     if let value = instance[key] {
+                        evaluated.properties.insert(key)
                         let childBase = resolver.base(for: propSchema, in: base)
-                        if !validate(value, schema: propSchema, base: childBase, depth: depth) { return false }
+                        let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                        var childEval = Evaluated()
+                        if !validate(value, schema: propSchema, base: childBase, depth: depth, evaluated: &childEval, dynamicScope: childScope) { return false }
                     }
                 }
             }
@@ -103,8 +212,11 @@ public struct Validator: Sendable {
                     for key in instance.keys {
                         if matches(regex, key) {
                             if let value = instance[key] {
+                                evaluated.properties.insert(key)
                                 let childBase = resolver.base(for: propSchema, in: base)
-                                if !validate(value, schema: propSchema, base: childBase, depth: depth) { return false }
+                                let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                                var childEval = Evaluated()
+                                if !validate(value, schema: propSchema, base: childBase, depth: depth, evaluated: &childEval, dynamicScope: childScope) { return false }
                             }
                         }
                     }
@@ -114,12 +226,18 @@ public struct Validator: Sendable {
                 let matched = objectKeysMatched(instance, schema: schema, base: base)
                 for key in instance.keys where !matched.contains(key) {
                     if let value = instance[key] {
+                        // `additionalProperties` evaluates the key it applies
+                        // to (whether boolean or schema form), so it is not
+                        // "unevaluated".
+                        evaluated.properties.insert(key)
                         switch additionalProperties {
                         case .bool(let b):
                             if !b { return false }
                         case .object:
                             let childBase = resolver.base(for: additionalProperties, in: base)
-                            if !validate(value, schema: additionalProperties, base: childBase, depth: depth) { return false }
+                            let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                            var childEval = Evaluated()
+                            if !validate(value, schema: additionalProperties, base: childBase, depth: depth, evaluated: &childEval, dynamicScope: childScope) { return false }
                         default:
                             break
                         }
@@ -129,7 +247,9 @@ public struct Validator: Sendable {
             if let propertyNames = schema["propertyNames"] {
                 for key in instance.keys {
                     let childBase = resolver.base(for: propertyNames, in: base)
-                    if !validate(JSONValue.string(key), schema: propertyNames, base: childBase, depth: depth) { return false }
+                    let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                    var childEval = Evaluated()
+                    if !validate(JSONValue.string(key), schema: propertyNames, base: childBase, depth: depth, evaluated: &childEval, dynamicScope: childScope) { return false }
                 }
             }
             if let dependentRequired = schema["dependentRequired"], case .object(let deps) = dependentRequired {
@@ -144,8 +264,11 @@ public struct Validator: Sendable {
             if let dependentSchemas = schema["dependentSchemas"], case .object(let deps) = dependentSchemas {
                 for (prop, depSchema) in deps {
                     if instance[prop] != nil {
+                        // `dependentSchemas` applies to the same instance, so
+                        // its applicators mark the same keys.
                         let childBase = resolver.base(for: depSchema, in: base)
-                        if !validate(instance, schema: depSchema, base: childBase, depth: depth) { return false }
+                        let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                        if !validate(instance, schema: depSchema, base: childBase, depth: depth, evaluated: &evaluated, dynamicScope: childScope) { return false }
                     }
                 }
             }
@@ -156,13 +279,36 @@ public struct Validator: Sendable {
                     switch dep {
                     case .object:
                         let childBase = resolver.base(for: dep, in: base)
-                        if !validate(instance, schema: dep, base: childBase, depth: depth) { return false }
+                        let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                        if !validate(instance, schema: dep, base: childBase, depth: depth, evaluated: &evaluated, dynamicScope: childScope) { return false }
                     case .array(let requiredProps):
                         for rp in requiredProps {
                             if case .string(let r) = rp, instance[r] == nil { return false }
                         }
                     default:
                         break
+                    }
+                }
+            }
+            // `unevaluatedProperties`: every property key not marked evaluated
+            // by a sibling applicator must validate against this schema. The
+            // keys it validates are themselves marked evaluated, so a nested
+            // `unevaluatedProperties` can cover them for an outer one.
+            if let unevaluatedProperties = schema["unevaluatedProperties"] {
+                for key in instance.keys where !evaluated.properties.contains(key) {
+                    if let value = instance[key] {
+                        evaluated.properties.insert(key)
+                        switch unevaluatedProperties {
+                        case .bool(let b):
+                            if !b { return false }
+                        case .object:
+                            let childBase = resolver.base(for: unevaluatedProperties, in: base)
+                            let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                            var childEval = Evaluated()
+                            if !validate(value, schema: unevaluatedProperties, base: childBase, depth: depth, evaluated: &childEval, dynamicScope: childScope) { return false }
+                        default:
+                            break
+                        }
                     }
                 }
             }
@@ -174,53 +320,126 @@ public struct Validator: Sendable {
             case .draft07:
                 // draft-07 `items` is a single schema applied to all elements.
                 if let items = schema["items"], case .object = items {
-                    for element in elements {
+                    for (i, element) in elements.enumerated() {
+                        evaluated.items.insert(i)
                         let childBase = resolver.base(for: items, in: base)
-                        if !validate(element, schema: items, base: childBase, depth: depth) { return false }
+                        let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                        var childEval = Evaluated()
+                        if !validate(element, schema: items, base: childBase, depth: depth, evaluated: &childEval, dynamicScope: childScope) { return false }
                     }
                 }
                 if let additionalItems = schema["additionalItems"] {
                     // Without a tuple `items`, additionalItems applies to all.
-                    for element in elements {
+                    for (i, element) in elements.enumerated() {
                         switch additionalItems {
                         case .bool(let b):
                             if !b { return false }
                         case .object:
+                            evaluated.items.insert(i)
                             let childBase = resolver.base(for: additionalItems, in: base)
-                            if !validate(element, schema: additionalItems, base: childBase, depth: depth) { return false }
+                            let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                            var childEval = Evaluated()
+                            if !validate(element, schema: additionalItems, base: childBase, depth: depth, evaluated: &childEval, dynamicScope: childScope) { return false }
                         default:
                             break
                         }
                     }
                 }
-            case .v2019_09, .v2020_12:
+            case .v2019_09:
+                // In 2019-09, `items` can be an array (tuple) or a single
+                // schema. `additionalItems` applies to items beyond the tuple
+                // and marks them evaluated.
+                if let items = schema["items"] {
+                    switch items {
+                    case .array(let tuple):
+                        // Tuple validation: each element validated against
+                        // the corresponding tuple entry.
+                        for (i, element) in elements.enumerated() where i < tuple.count {
+                            evaluated.items.insert(i)
+                            let childBase = resolver.base(for: tuple[i], in: base)
+                            let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                            var childEval = Evaluated()
+                            if !validate(element, schema: tuple[i], base: childBase, depth: depth, evaluated: &childEval, dynamicScope: childScope) { return false }
+                        }
+                        // `additionalItems` applies to items beyond the tuple.
+                        if let additionalItems = schema["additionalItems"] {
+                            for (i, element) in elements.enumerated() where i >= tuple.count {
+                                switch additionalItems {
+                                case .bool(let b):
+                                    if !b { return false }
+                                    evaluated.items.insert(i)
+                                case .object:
+                                    evaluated.items.insert(i)
+                                    let childBase = resolver.base(for: additionalItems, in: base)
+                                    let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                                    var childEval = Evaluated()
+                                    if !validate(element, schema: additionalItems, base: childBase, depth: depth, evaluated: &childEval, dynamicScope: childScope) { return false }
+                                default:
+                                    break
+                                }
+                            }
+                        }
+                    default:
+                        // Single schema: applies to ALL items.
+                        for (i, element) in elements.enumerated() {
+                            evaluated.items.insert(i)
+                            let childBase = resolver.base(for: items, in: base)
+                            let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                            var childEval = Evaluated()
+                            if !validate(element, schema: items, base: childBase, depth: depth, evaluated: &childEval, dynamicScope: childScope) { return false }
+                        }
+                    }
+                }
+            case .v2020_12:
                 if let prefixItems = schema["prefixItems"], case .array(let prefix) = prefixItems {
                     for (i, element) in elements.enumerated() where i < prefix.count {
+                        evaluated.items.insert(i)
                         let childBase = resolver.base(for: prefix[i], in: base)
-                        if !validate(element, schema: prefix[i], base: childBase, depth: depth) { return false }
+                        let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                        var childEval = Evaluated()
+                        if !validate(element, schema: prefix[i], base: childBase, depth: depth, evaluated: &childEval, dynamicScope: childScope) { return false }
                     }
                 }
                 if let items = schema["items"] {
                     for (i, element) in elements.enumerated() where i >= (prefixCount(schema)) {
+                        evaluated.items.insert(i)
                         let childBase = resolver.base(for: items, in: base)
-                        if !validate(element, schema: items, base: childBase, depth: depth) { return false }
+                        let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                        var childEval = Evaluated()
+                        if !validate(element, schema: items, base: childBase, depth: depth, evaluated: &childEval, dynamicScope: childScope) { return false }
                     }
                 }
             }
             if let contains = schema["contains"] {
                 // `contains` requires at least `minContains` matching elements
                 // (default 1); `maxContains` caps the number of matches.
-                // Without `contains`, both min/maxContains are ignored.
-                let matching = elements.filter { validate($0, schema: contains, base: base, depth: depth) }.count
+                // When `contains` validates, the matching indices are
+                // considered evaluated (so a sibling `unevaluatedItems` sees
+                // them as covered).
+                let containsBase = resolver.base(for: contains, in: base)
+                let containsScope = containsBase == base ? dynamicScope : dynamicScope + [containsBase]
+                var matchingIndices: [Int] = []
+                for (i, element) in elements.enumerated() {
+                    var childEval = Evaluated()
+                    if validate(element, schema: contains, base: containsBase, depth: depth, evaluated: &childEval, dynamicScope: containsScope) {
+                        matchingIndices.append(i)
+                    }
+                }
                 let minContains: Double
                 if let mc = schema["minContains"], case .number(let n) = mc {
                     minContains = n.double
                 } else {
                     minContains = 1
                 }
-                if Double(matching) < minContains { return false }
-                if let maxC = schema["maxContains"], case .number(let n) = maxC {
-                    if Double(matching) > n.double { return false }
+                let ok = Double(matchingIndices.count) >= minContains
+                    && (schema["maxContains"].map {
+                        if case .number(let n) = $0 { return Double(matchingIndices.count) <= n.double }
+                        return true
+                    } ?? true)
+                if ok {
+                    for i in matchingIndices { evaluated.items.insert(i) }
+                } else {
+                    return false
                 }
             }
             if let minItems = schema["minItems"], case .number(let n) = minItems {
@@ -231,6 +450,26 @@ public struct Validator: Sendable {
             }
             if let uniqueItems = schema["uniqueItems"], case .bool(let b) = uniqueItems, b {
                 if !elementsAreUnique(elements) { return false }
+            }
+            // `unevaluatedItems`: every item index not marked evaluated by a
+            // sibling applicator must validate against this schema. The
+            // indices it validates are themselves marked evaluated, so a
+            // nested `unevaluatedItems` can cover them for an outer one.
+            if let unevaluatedItems = schema["unevaluatedItems"] {
+                for (i, element) in elements.enumerated() where !evaluated.items.contains(i) {
+                    evaluated.items.insert(i)
+                    switch unevaluatedItems {
+                    case .bool(let b):
+                        if !b { return false }
+                    case .object:
+                        let childBase = resolver.base(for: unevaluatedItems, in: base)
+                        let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                        var childEval = Evaluated()
+                        if !validate(element, schema: unevaluatedItems, base: childBase, depth: depth, evaluated: &childEval, dynamicScope: childScope) { return false }
+                    default:
+                        break
+                    }
+                }
             }
         }
 
