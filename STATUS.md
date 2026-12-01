@@ -1,8 +1,9 @@
 # Status
 
 - **Current milestone:** M6 — Formats and output
-- **Last done:** M5 done — all required files pass for draft-07, 2019-09 and 2020-12. Fixed fragment-only `$id` anchors (anchor-legacy 14/14), sibling `$id`/`$ref` base-URI rule (id-legacy 38/38, id.json 52/52 all drafts), draft-07 boolean `dependencies` schemas. Total 3528/3528.
-- **Next step:** M6 — optional `format` assertions behind an option (date-time, email, ipv4/6, uri, uuid, rest), then flag/basic/detailed output formats.
+- **Last done:** M5 done — all required files pass for draft-07, 2019-09 and 2020-12. Total 3528/3528.
+- **In progress (M6):** `format` assertions behind a `validateFormats` option (default off). `Formats.swift` implements date-time, date, time, duration, email, idn-email, hostname, idn-hostname, ipv4, ipv6, ip-address, uri, uri-reference, iri, iri-reference, uri-template, json-pointer, relative-json-pointer, uuid, regex. Conformance runner now loads the `optional/` subdirectory (marked `(optional)`). Fixed the ISO 8601 duration parser (number-then-unit). Optional format files: format-regex 12/12, format-time (leap seconds, not recommended) 10/14, format-assertion 2/4.
+- **Next step:** (1) make `format-assertion.json` pass by detecting the format-assertion vocabulary from the schema's metaschema; (2) implement flag/basic/detailed output formats with tests; (3) split `Formats.swift` (633 lines) into smaller files.
 - **Blocked on:** nothing.
 
 ## Needs the Maintainer

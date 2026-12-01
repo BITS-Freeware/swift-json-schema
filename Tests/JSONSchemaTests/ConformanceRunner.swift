@@ -45,8 +45,6 @@ enum Conformance {
     /// Tags this implementation does not (yet) provide; cases carrying them
     /// are skipped.
     static let unsupportedTags: Set<String> = [
-        "format-assertion",
-        "format-annotation",
     ]
 
     /// Loads all test files from the bundled `Conformance` resource.
@@ -63,6 +61,15 @@ enum Conformance {
         for url in entries where url.pathExtension == "json" {
             let optional = url.deletingLastPathComponent() != testsDir
             files.append(try loadFile(at: url, optional: optional))
+        }
+        // The `optional/` subdirectory holds tests that are explicitly optional
+        // (e.g. the format-assertion vocabulary). Load them too, flagged as
+        // optional so the report marks them.
+        let optionalDir = testsDir.appendingPathComponent("optional")
+        if let optEntries = try? fm.contentsOfDirectory(at: optionalDir, includingPropertiesForKeys: nil) {
+            for url in optEntries where url.pathExtension == "json" {
+                files.append(try loadFile(at: url, optional: true))
+            }
         }
         return files.sorted { $0.name < $1.name }
     }
@@ -175,8 +182,12 @@ enum Conformance {
                 for testCase in file.cases {
                     guard isCompatible(testCase.compatibility, with: dialect) else { continue }
                     if testCase.tags.contains(where: unsupportedTags.contains) { continue }
+                    // `format` is an assertion only for cases tagged
+                    // `format-assertion`; `format-annotation` and untagged
+                    // cases run with format off (annotation semantics).
+                    let assertFormats = testCase.tags.contains("format-assertion")
                     let resolver = SchemaResolver(root: testCase.schema, external: testCase.externalSchemas, dialect: dialect.schemaDialect)
-                    let validator = Validator(resolver: resolver, dialect: dialect.schemaDialect)
+                    let validator = Validator(resolver: resolver, dialect: dialect.schemaDialect, validateFormats: assertFormats)
                     for test in testCase.tests {
                         total += 1
                         let actual = validator.validate(test.data, schema: testCase.schema, base: SchemaResolver.defaultBase)
@@ -239,8 +250,9 @@ extension Conformance {
                 for testCase in file.cases {
                     guard isCompatible(testCase.compatibility, with: dialect) else { continue }
                     if testCase.tags.contains(where: unsupportedTags.contains) { continue }
+                    let assertFormats = testCase.tags.contains("format-assertion")
                     let resolver = SchemaResolver(root: testCase.schema, external: testCase.externalSchemas, dialect: dialect.schemaDialect)
-                    let validator = Validator(resolver: resolver, dialect: dialect.schemaDialect)
+                    let validator = Validator(resolver: resolver, dialect: dialect.schemaDialect, validateFormats: assertFormats)
                     for test in testCase.tests {
                         let actual = validator.validate(test.data, schema: testCase.schema, base: SchemaResolver.defaultBase)
                         if actual != test.valid {

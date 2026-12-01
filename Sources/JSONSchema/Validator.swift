@@ -28,10 +28,18 @@ struct Evaluated: Sendable {
 public struct Validator: Sendable {
     let resolver: SchemaResolver
     let dialect: SchemaDialect
+    /// When true, the `format` keyword is an assertion: a string that does not
+    /// match the named format fails validation. When false (the default),
+    /// `format` is an annotation and never affects validity. This matches the
+    /// 2020-12 default (format is annotation-only unless the format-assertion
+    /// vocabulary is active) and the draft-07/2019-09 convention that format
+    /// is advisory.
+    let validateFormats: Bool
 
-    public init(resolver: SchemaResolver, dialect: SchemaDialect) {
+    public init(resolver: SchemaResolver, dialect: SchemaDialect, validateFormats: Bool = false) {
         self.resolver = resolver
         self.dialect = dialect
+        self.validateFormats = validateFormats
     }
 
     /// Validates `instance` against `schema`, where `base` is the base URI the
@@ -597,6 +605,12 @@ public struct Validator: Sendable {
             if case .string(let s) = instance {
                 guard let regex = try? NSRegularExpression(pattern: p) else { return false }
                 if !matches(regex, s) { return false }
+            }
+        }
+        if validateFormats, let format = schema["format"], case .string(let fmt) = format {
+            // `format` only applies to strings; non-strings are always valid.
+            if case .string(let s) = instance {
+                if !Formats.matches(fmt, s) { return false }
             }
         }
         if case .number(let num) = instance {
