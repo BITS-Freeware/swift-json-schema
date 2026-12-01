@@ -132,6 +132,15 @@ public struct Validator: Sendable {
                     if !validate(JSONValue.string(key), schema: propertyNames, base: childBase, depth: depth) { return false }
                 }
             }
+            if let dependentRequired = schema["dependentRequired"], case .object(let deps) = dependentRequired {
+                for (prop, requiredList) in deps {
+                    guard instance[prop] != nil else { continue }
+                    guard case .array(let requiredProps) = requiredList else { continue }
+                    for rp in requiredProps {
+                        if case .string(let r) = rp, instance[r] == nil { return false }
+                    }
+                }
+            }
             if let dependentSchemas = schema["dependentSchemas"], case .object(let deps) = dependentSchemas {
                 for (prop, depSchema) in deps {
                     if instance[prop] != nil {
@@ -265,12 +274,11 @@ public struct Validator: Sendable {
             if !options.contains(where: { $0 == instance }) { return false }
         }
         if let required = schema["required"], case .array(let reqs) = required {
+            // `required` only applies to objects; non-objects are valid.
             if case .object = instance {
                 for r in reqs {
                     if case .string(let key) = r, instance[key] == nil { return false }
                 }
-            } else {
-                return false
             }
         }
         if let maxProperties = schema["maxProperties"], case .number(let n) = maxProperties {
@@ -307,6 +315,9 @@ public struct Validator: Sendable {
             if let multipleOf = schema["multipleOf"], case .number(let m) = multipleOf {
                 if m.double != 0 {
                     let quotient = num.double / m.double
+                    // Overflow to infinity means the true quotient is not
+                    // representable; the spec's test expects invalid.
+                    if !quotient.isFinite { return false }
                     if (quotient - quotient.rounded()).magnitude > 1e-9 { return false }
                 }
             }

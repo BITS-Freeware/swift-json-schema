@@ -1,8 +1,8 @@
 # Status
 
-- **Current milestone:** M2 — Validation keywords
-- **Last done:** M1 core implemented (2026-12-01): all M1 keyword files pass for 2020-12. Fixed $ref resolution (non-exclusive in 2019-09/2020-12, percent-decode pointer tokens, root $id refines base), external doc registration under fetch URI, and draft-07 $id acceptance. Pushed eb89e3b.
-- **Next step:** M2: get the remaining 2020-12 M2 keyword files fully passing — const 52/54, enum 54/55, multipleOf 12/13, required 11/18, uniqueItems 63/65.
+- **Current milestone:** M3 — Unevaluated and dynamic references
+- **Last done:** M2 done (2026-12-01): all M2 keyword files pass for 2020-12 (type, enum, const, numeric, string, array, object keywords). Added `dependentRequired` (was missing; 14/20 → 20/20 all drafts). Total 3309/3528.
+- **Next step:** M3: `unevaluatedItems` (44/71), `unevaluatedProperties` (83/129), `dynamicRef` (25/44) for 2020-12; annotation collection.
 - **Blocked on:** nothing.
 
 ## Needs the Maintainer
@@ -17,3 +17,4 @@
 - 2026-12-01: Fixed base-URI registration (nested $id nodes now resolve to the establishing node); check green. Pushed cfed96d.
 - 2026-12-01: Fixed $ref resolution (non-exclusive in 2019-09/2020-12, percent-decode pointer tokens, root $id refines base); id.json 52/52 all drafts. Pushed eb89e3b.
 - 2026-12-01: M1 done — all M1 keyword files pass for 2020-12. Fixed external doc registration under fetch URI, draft-07 $id acceptance. Pushed (pending).
+- 2026-12-01: M2 done — added `dependentRequired` (20/20 all drafts); all M2 keyword files pass for 2020-12. Total 3309/3528. Pushed (pending).

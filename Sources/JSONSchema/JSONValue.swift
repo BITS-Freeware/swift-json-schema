@@ -72,15 +72,21 @@ extension JSONValue: Equatable {
         case (.number(let a), .number(let b)):
             return a == b
         case (.string(let a), .string(let b)):
-            return a == b
+            // JSON string equality is by exact code points, not by Unicode
+            // canonical equivalence (Swift's `==` treats "ä" and "a\u{308}"
+            // as equal; JSON does not).
+            return Array(a.unicodeScalars) == Array(b.unicodeScalars)
         case (.array(let a), .array(let b)):
             guard a.count == b.count else { return false }
             for i in a.indices where a[i] != b[i] { return false }
             return true
         case (.object(let a), .object(let b)):
+            // JSON object equality is by key/value pairs, independent of
+            // property order.
             guard a.count == b.count else { return false }
-            for i in a.indices where a[i].0 != b[i].0 || a[i].1 != b[i].1 {
-                return false
+            for (key, value) in a {
+                guard let other = b.first(where: { $0.0 == key }) else { return false }
+                if value != other.1 { return false }
             }
             return true
         default:
