@@ -1,0 +1,11 @@
+# Swift build artifacts
+.build/
+.swiftpm/
+*.xcodeproj
+xcuserdata/
+
+# Scratch / local-only
+scratch/
+
+# OS
+.DS_Store
