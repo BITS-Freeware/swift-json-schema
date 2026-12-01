@@ -45,4 +45,14 @@ public enum SchemaDialect: Sendable {
         case .v2020_12: return "https://json-schema.org/draft/2020-12/vocab/validation"
         }
     }
+
+    /// The URI of the format-assertion vocabulary in this dialect, or nil for
+    /// dialects that predate vocabularies (draft-07, 2019-09). When a schema's
+    /// metaschema lists this vocabulary as enabled, `format` is an assertion.
+    var formatAssertionVocabularyURI: String? {
+        switch self {
+        case .draft07, .v2019_09: return nil
+        case .v2020_12: return "https://json-schema.org/draft/2020-12/vocab/format-assertion"
+        }
+    }
 }

@@ -338,6 +338,35 @@ public struct SchemaResolver: Sendable {
         // Validation vocabulary not listed: inactive.
         return false
     }
+
+    /// Whether the format-assertion vocabulary is active for a document whose
+    /// root is `root`.
+    ///
+    /// Returns `false` when the metaschema cannot be resolved: the standard
+    /// 2020-12 metaschema is not vendored, so a schema that declares it (the
+    /// common case) keeps `format` as an annotation, matching the 2020-12
+    /// default. When the metaschema is present and lists the format-assertion
+    /// vocabulary in its `$vocabulary` object, `format` is an assertion. The
+    /// true/false boolean on that entry is deliberately ignored: per the test
+    /// suite, for an implementation that understands the vocabulary the
+    /// boolean has no impact on validation behavior, so both the true and
+    /// false metaschemas assert `format`.
+    public func formatAssertionEnabled(root: JSONValue) -> Bool {
+        guard let vocabURI = dialect.formatAssertionVocabularyURI else { return false }
+        guard case .object(let entries) = root,
+              let schemaEntry = entries.first(where: { $0.0 == "$schema" }),
+              case .string(let schemaURI) = schemaEntry.1 else {
+            return false
+        }
+        let rootBase = base(for: root, in: Self.defaultBase)
+        let metaURI = resolveURI(schemaURI, against: rootBase)
+        guard case .object(let metaEntries) = document(at: metaURI)?.schema,
+              let vocabEntry = metaEntries.first(where: { $0.0 == "$vocabulary" }),
+              case .object(let vocabEntries) = vocabEntry.1 else {
+            return false
+        }
+        return vocabEntries.contains { $0.0 == vocabURI }
+    }
 }
 
 /// Resolves a relative URI reference against a base URI (RFC 3986 §5).

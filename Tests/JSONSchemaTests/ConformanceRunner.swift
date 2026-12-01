@@ -182,11 +182,14 @@ enum Conformance {
                 for testCase in file.cases {
                     guard isCompatible(testCase.compatibility, with: dialect) else { continue }
                     if testCase.tags.contains(where: unsupportedTags.contains) { continue }
-                    // `format` is an assertion only for cases tagged
-                    // `format-assertion`; `format-annotation` and untagged
-                    // cases run with format off (annotation semantics).
-                    let assertFormats = testCase.tags.contains("format-assertion")
+                    // `format` is an assertion when the case is tagged
+                    // `format-assertion`, or when the schema's metaschema
+                    // enables the format-assertion vocabulary (the
+                    // format-assertion.json optional file uses a custom
+                    // metaschema rather than a tag). Otherwise `format` is an
+                    // annotation.
                     let resolver = SchemaResolver(root: testCase.schema, external: testCase.externalSchemas, dialect: dialect.schemaDialect)
+                    let assertFormats = testCase.tags.contains("format-assertion") || resolver.formatAssertionEnabled(root: testCase.schema)
                     let validator = Validator(resolver: resolver, dialect: dialect.schemaDialect, validateFormats: assertFormats)
                     for test in testCase.tests {
                         total += 1

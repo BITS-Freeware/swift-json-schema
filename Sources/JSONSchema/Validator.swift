@@ -541,6 +541,16 @@ public struct Validator: Sendable {
             }
         }
 
+        // `format` belongs to the format-assertion vocabulary, not the
+        // validation vocabulary, so it must be checked even when
+        // `validationEnabled` is false (e.g. a metaschema that lists only
+        // core + format-assertion).
+        if validateFormats, let format = schema["format"], case .string(let fmt) = format {
+            if case .string(let s) = instance {
+                if !Formats.matches(fmt, s) { return false }
+            }
+        }
+
         // Scalar validation keywords (validation vocabulary).
         if !validationEnabled { return true }
         return validateScalars(instance, schema: schema, base: base)
@@ -605,12 +615,6 @@ public struct Validator: Sendable {
             if case .string(let s) = instance {
                 guard let regex = try? NSRegularExpression(pattern: p) else { return false }
                 if !matches(regex, s) { return false }
-            }
-        }
-        if validateFormats, let format = schema["format"], case .string(let fmt) = format {
-            // `format` only applies to strings; non-strings are always valid.
-            if case .string(let s) = instance {
-                if !Formats.matches(fmt, s) { return false }
             }
         }
         if case .number(let num) = instance {
