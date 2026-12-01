@@ -35,4 +35,14 @@ public enum SchemaDialect: Sendable {
         case .v2019_09, .v2020_12: return false
         }
     }
+
+    /// The URI of the validation vocabulary in this dialect, or nil for
+    /// draft-07 (which predates vocabularies and always validates).
+    var validationVocabularyURI: String? {
+        switch self {
+        case .draft07: return nil
+        case .v2019_09: return "https://json-schema.org/draft/2019-09/vocab/validation"
+        case .v2020_12: return "https://json-schema.org/draft/2020-12/vocab/validation"
+        }
+    }
 }

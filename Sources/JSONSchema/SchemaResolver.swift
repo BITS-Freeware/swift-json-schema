@@ -216,6 +216,44 @@ public struct SchemaResolver: Sendable {
         }
         return current
     }
+
+    /// The root node of the document loaded at `uri`, or nil.
+    func document(at uri: String) -> Node? {
+        baseToNode[uri]
+    }
+
+    /// Whether the validation vocabulary is active for a document whose root
+    /// is `root`.
+    ///
+    /// For 2019-09 and 2020-12, the active vocabularies are declared by the
+    /// metaschema that the document's `$schema` points to (via its
+    /// `$vocabulary` object). If the validation vocabulary is not listed there
+    /// (or the metaschema cannot be resolved), validation keywords are
+    /// ignored. Draft-07 predates vocabularies and always validates.
+    func validationEnabled(root: JSONValue) -> Bool {
+        guard let vocabURI = dialect.validationVocabularyURI else { return true }
+        guard case .object(let entries) = root,
+              let schemaEntry = entries.first(where: { $0.0 == "$schema" }),
+              case .string(let schemaURI) = schemaEntry.1 else {
+            return true
+        }
+        let rootBase = base(for: root, in: Self.defaultBase)
+        let metaURI = resolveURI(schemaURI, against: rootBase)
+        guard case .object(let metaEntries) = document(at: metaURI)?.schema,
+              let vocabEntry = metaEntries.first(where: { $0.0 == "$vocabulary" }),
+              case .object(let vocabEntries) = vocabEntry.1 else {
+            // No $vocabulary in the metaschema: all vocabularies are active.
+            return true
+        }
+        for (uri, enabled) in vocabEntries {
+            if uri == vocabURI {
+                if case .bool(let b) = enabled { return b }
+                return true
+            }
+        }
+        // Validation vocabulary not listed: inactive.
+        return false
+    }
 }
 
 /// Resolves a relative URI reference against a base URI (RFC 3986 §5).
