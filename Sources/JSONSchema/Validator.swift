@@ -303,6 +303,10 @@ public struct Validator: Sendable {
                         for rp in requiredProps {
                             if case .string(let r) = rp, instance[r] == nil { return false }
                         }
+                    case .bool(let b):
+                        // Boolean subschema dependency: `false` makes the
+                        // instance invalid when the property is present.
+                        if !b { return false }
                     default:
                         break
                     }
