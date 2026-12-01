@@ -100,6 +100,20 @@ public struct Validator: Sendable {
             return dynResult && validateKeywords(instance, schema: schema, base: base, depth: nextDepth, skipRef: true, evaluated: &evaluated, dynamicScope: dynamicScope, validationEnabled: validationEnabled)
         }
 
+        // `$recursiveRef` (2019-09 only). It resolves to the nearest
+        // `$recursiveAnchor` node in the dynamic scope (innermost first) when
+        // the target resource carries one, otherwise it behaves like a
+        // normal `$ref`. Like `$ref` in 2019-09 it applies alongside sibling
+        // keywords, which stay in the referencing resource.
+        if dialect == .v2019_09, let recRef = schema["$recursiveRef"], case .string(let recRefStr) = recRef {
+            guard let target = resolver.resolveRecursive(recRefStr, against: base, dynamicScope: dynamicScope) else {
+                return false
+            }
+            let targetScope = target.base == base ? dynamicScope : dynamicScope + [target.base]
+            let recResult = validate(instance, schema: target.schema, base: target.base, depth: nextDepth, evaluated: &evaluated, dynamicScope: targetScope, validationEnabled: validationEnabled)
+            return recResult && validateKeywords(instance, schema: schema, base: base, depth: nextDepth, skipRef: true, evaluated: &evaluated, dynamicScope: dynamicScope, validationEnabled: validationEnabled)
+        }
+
         return validateKeywords(instance, schema: schema, base: base, depth: nextDepth, evaluated: &evaluated, dynamicScope: dynamicScope, validationEnabled: validationEnabled)
     }
 

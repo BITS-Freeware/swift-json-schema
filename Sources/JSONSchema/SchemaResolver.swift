@@ -24,6 +24,9 @@ public struct SchemaResolver: Sendable {
     private var anchors: [String: [String: Node]] = [:]
     /// (base URI, dynamic anchor) -> the node carrying that dynamic anchor.
     private var dynamicAnchors: [String: [String: Node]] = [:]
+    /// (base URI) -> the node carrying `$recursiveAnchor: true` at that base.
+    /// 2019-09 only; at most one such node per resource.
+    private var recursiveAnchors: [String: Node] = [:]
     /// The dialect, which decides which keyword changes the base URI.
     private let dialect: SchemaDialect
 
@@ -133,6 +136,55 @@ public struct SchemaResolver: Sendable {
         return anchors[docBase]?[fragment]
     }
 
+    /// Resolves a 2019-09 `$recursiveRef`.
+    ///
+    /// When the target resource (the one the reference's URI resolves to)
+    /// carries `$recursiveAnchor: true`, the reference resolves to the
+    /// *nearest* `$recursiveAnchor` node in the dynamic scope (outermost
+    /// first); if none is in scope, it resolves to the target resource's own
+    /// `$recursiveAnchor` node. This applies both when the fragment is empty
+    /// and when it refers to an anchor. Otherwise it behaves like a normal
+    /// `$ref`.
+    public func resolveRecursive(_ ref: String, against base: String, dynamicScope: [String]) -> Node? {
+        let hashIndex = ref.firstIndex(of: "#")
+        let (docPart, fragment): (String, String)
+        if let hi = hashIndex {
+            docPart = String(ref[..<hi])
+            fragment = String(ref[ref.index(after: hi)...])
+        } else {
+            docPart = ref
+            fragment = ""
+        }
+        let docBase: String
+        if docPart.isEmpty {
+            docBase = base
+        } else {
+            docBase = resolveURI(docPart, against: base)
+        }
+        guard let doc = baseToNode[docBase] else { return nil }
+        // If the target resource carries a $recursiveAnchor, the reference
+        // resolves to the nearest $recursiveAnchor in the dynamic scope.
+        // "Nearest" is the outermost (first-pushed) anchor: the dynamic scope
+        // is ordered outermost-first, and the spec resolves to the anchor
+        // closest to the top of the evaluation stack. If none is in scope,
+        // fall back to the target resource's own anchor node.
+        if let anchorNode = recursiveAnchors[docBase] {
+            for scopeBase in dynamicScope {
+                if let node = recursiveAnchors[scopeBase] {
+                    return node
+                }
+            }
+            return anchorNode
+        }
+        if fragment.isEmpty {
+            return doc
+        }
+        if fragment.hasPrefix("/") {
+            return pointer(doc, fragment: fragment)
+        }
+        return anchors[docBase]?[fragment]
+    }
+
     private mutating func register(root: JSONValue, initialBase: String) {
         let nodeBase = base(for: root, in: initialBase)
         let node = Node(schema: root, base: nodeBase)
@@ -148,6 +200,9 @@ public struct SchemaResolver: Sendable {
         }
         if let anchor = root["$dynamicAnchor"], case .string(let name) = anchor {
             dynamicAnchors[nodeBase, default: [:]][name] = node
+        }
+        if let recursive = root["$recursiveAnchor"], case .bool(true) = recursive {
+            recursiveAnchors[nodeBase] = node
         }
         walkChildren(root, currentBase: nodeBase)
     }
@@ -171,6 +226,9 @@ public struct SchemaResolver: Sendable {
                 if let anchor = value["$dynamicAnchor"], case .string(let name) = anchor {
                     dynamicAnchors[nodeBase, default: [:]][name] = node
                 }
+                if let recursive = value["$recursiveAnchor"], case .bool(true) = recursive {
+                    recursiveAnchors[nodeBase] = node
+                }
                 walkChildren(value, currentBase: nodeBase)
             }
         case .array(let elements):
@@ -185,6 +243,9 @@ public struct SchemaResolver: Sendable {
                 }
                 if let anchor = element["$dynamicAnchor"], case .string(let name) = anchor {
                     dynamicAnchors[nodeBase, default: [:]][name] = node
+                }
+                if let recursive = element["$recursiveAnchor"], case .bool(true) = recursive {
+                    recursiveAnchors[nodeBase] = node
                 }
                 walkChildren(element, currentBase: nodeBase)
             }
