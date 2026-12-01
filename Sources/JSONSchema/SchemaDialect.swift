@@ -9,10 +9,21 @@ public enum SchemaDialect: Sendable {
     case v2020_12
 
     /// The keyword that changes the base URI in this dialect.
+    /// Draft-07 uses `id`; 2019-09 and 2020-12 use `$id`. The test suite
+    /// also uses `$id` in draft-07 tests (compatibility "6"), so we accept
+    /// both keywords in all dialects.
     var idKeyword: String {
         switch self {
         case .draft07: return "id"
         case .v2019_09, .v2020_12: return "$id"
+        }
+    }
+
+    /// All keywords that change the base URI in this dialect.
+    var idKeywords: [String] {
+        switch self {
+        case .draft07: return ["id", "$id"]
+        case .v2019_09, .v2020_12: return ["$id"]
         }
     }
 

@@ -38,8 +38,10 @@ public struct SchemaResolver: Sendable {
     /// If `schema` has the dialect's id keyword, that is the base; otherwise
     /// the caller's base.
     public func base(for schema: JSONValue, in currentBase: String) -> String {
-        if let id = schema[dialect.idKeyword], case .string(let s) = id {
-            return resolveURI(s, against: currentBase)
+        for kw in dialect.idKeywords {
+            if let id = schema[kw], case .string(let s) = id {
+                return resolveURI(s, against: currentBase)
+            }
         }
         return currentBase
     }
@@ -81,6 +83,12 @@ public struct SchemaResolver: Sendable {
         let nodeBase = base(for: root, in: initialBase)
         let node = Node(schema: root, base: nodeBase)
         baseToNode[nodeBase] = node
+        // Also register the loaded URI so $refs to it resolve to this document.
+        // The node's base is nodeBase (after applying the root's own id), so
+        // nested $refs resolve against the correct base.
+        if nodeBase != initialBase {
+            baseToNode[initialBase] = node
+        }
         if let anchor = root["$anchor"], case .string(let name) = anchor {
             anchors[nodeBase, default: [:]][name] = node
         }
