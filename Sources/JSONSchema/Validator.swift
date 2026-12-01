@@ -322,30 +322,45 @@ public struct Validator: Sendable {
         if case .array(let elements) = instance {
             switch dialect {
             case .draft07:
-                // draft-07 `items` is a single schema applied to all elements.
-                if let items = schema["items"], case .object = items {
-                    for (i, element) in elements.enumerated() {
-                        evaluated.items.insert(i)
-                        let childBase = resolver.base(for: items, in: base)
-                        let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
-                        var childEval = Evaluated()
-                        if !validate(element, schema: items, base: childBase, depth: depth, evaluated: &childEval, dynamicScope: childScope, validationEnabled: validationEnabled) { return false }
-                    }
-                }
-                if let additionalItems = schema["additionalItems"] {
-                    // Without a tuple `items`, additionalItems applies to all.
-                    for (i, element) in elements.enumerated() {
-                        switch additionalItems {
-                        case .bool(let b):
-                            if !b { return false }
-                        case .object:
+                // draft-07 `items` is either a single schema (applied to all
+                // elements) or a tuple array (each element validated against
+                // the corresponding entry). `additionalItems` applies to the
+                // elements beyond the tuple, or to all when there is no tuple.
+                if let items = schema["items"] {
+                    switch items {
+                    case .array(let tuple):
+                        for (i, element) in elements.enumerated() where i < tuple.count {
                             evaluated.items.insert(i)
-                            let childBase = resolver.base(for: additionalItems, in: base)
+                            let childBase = resolver.base(for: tuple[i], in: base)
                             let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
                             var childEval = Evaluated()
-                            if !validate(element, schema: additionalItems, base: childBase, depth: depth, evaluated: &childEval, dynamicScope: childScope, validationEnabled: validationEnabled) { return false }
-                        default:
-                            break
+                            if !validate(element, schema: tuple[i], base: childBase, depth: depth, evaluated: &childEval, dynamicScope: childScope, validationEnabled: validationEnabled) { return false }
+                        }
+                        if let additionalItems = schema["additionalItems"] {
+                            for (i, element) in elements.enumerated() where i >= tuple.count {
+                                switch additionalItems {
+                                case .bool(let b):
+                                    if !b { return false }
+                                    evaluated.items.insert(i)
+                                case .object:
+                                    evaluated.items.insert(i)
+                                    let childBase = resolver.base(for: additionalItems, in: base)
+                                    let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                                    var childEval = Evaluated()
+                                    if !validate(element, schema: additionalItems, base: childBase, depth: depth, evaluated: &childEval, dynamicScope: childScope, validationEnabled: validationEnabled) { return false }
+                                default:
+                                    break
+                                }
+                            }
+                        }
+                    default:
+                        // Single schema: applies to ALL items.
+                        for (i, element) in elements.enumerated() {
+                            evaluated.items.insert(i)
+                            let childBase = resolver.base(for: items, in: base)
+                            let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
+                            var childEval = Evaluated()
+                            if !validate(element, schema: items, base: childBase, depth: depth, evaluated: &childEval, dynamicScope: childScope, validationEnabled: validationEnabled) { return false }
                         }
                     }
                 }

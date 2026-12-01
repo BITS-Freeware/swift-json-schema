@@ -1,8 +1,8 @@
 # Status
 
 - **Current milestone:** M4 — Remote references and vocabularies
-- **Last done:** M3 done (2026-12-01): `unevaluatedItems` 71/71, `unevaluatedProperties` 129/129, `dynamicRef` 44/44 for 2020-12. Added `$dynamicRef`/`$dynamicAnchor` with dynamic-scope tracking (outermost-first, per-subschema `$id` base) and the bookend rule. Total 3482/3528.
-- **Next step:** M4: pluggable schema loader (suite `remotes/` from disk), `$vocabulary`, meta-schema validation.
+- **Last done:** M4 (in progress): `$vocabulary` support — validation-vocabulary keywords gated by the active vocabularies in the document's metaschema (2019-09/2020-12); draft-07 always validates. `vocabulary.json` 5/5 both drafts. `ref.json` 52/52 (remote schemas via inline `externalSchemas`). Total 3484/3528.
+- **Next step:** M4: fix `ref-legacy.json` draft-07 "relative pointer ref to array" (JSON pointer into an array, `#/items/0`); then meta-schema validation.
 - **Blocked on:** nothing.
 
 ## Needs the Maintainer
