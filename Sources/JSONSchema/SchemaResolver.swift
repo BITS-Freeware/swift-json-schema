@@ -124,9 +124,13 @@ public struct SchemaResolver: Sendable {
 
     private func pointer(_ doc: Node, fragment: String) -> Node? {
         var current = doc
-        let tokens = String(fragment.dropFirst()).split(separator: "/")
+        // JSON pointer tokens may be empty (RFC 6901); percent-encoding is
+        // decoded before the RFC 6901 ~0/~1 unescaping.
+        let tokens = String(fragment.dropFirst()).split(separator: "/", omittingEmptySubsequences: false)
         for raw in tokens {
-            let token = raw.replacingOccurrences(of: "~1", with: "/")
+            let rawString = String(raw)
+            let percentDecoded = rawString.removingPercentEncoding ?? rawString
+            let token = percentDecoded.replacingOccurrences(of: "~1", with: "/")
                 .replacingOccurrences(of: "~0", with: "~")
             switch current.schema {
             case .object(let entries):
@@ -143,50 +147,115 @@ public struct SchemaResolver: Sendable {
     }
 }
 
-/// Resolves a relative URI reference against a base URI.
+/// Resolves a relative URI reference against a base URI (RFC 3986 §5).
 ///
-/// Handles the cases the test suite uses: absolute URIs, protocol-relative,
-/// and relative paths resolved against the base's path.
+/// Handles absolute URIs (any scheme, including `urn:` and `file:`),
+/// protocol-relative refs, absolute-path refs, and relative refs resolved
+/// against the base's directory with dot-segment removal.
 func resolveURI(_ ref: String, against base: String) -> String {
-    // Absolute URI (has a scheme).
-    if ref.contains("://") {
-        return ref
+    // A reference with its own scheme is absolute: return it unchanged.
+    if hasScheme(ref) { return ref }
+
+    // Split the base into scheme+authority and path.
+    let baseParts = splitURI(base)
+    let (baseSchemeAuthority, basePath) = baseParts
+
+    // Protocol-relative ref: keep the base's scheme+authority.
+    if ref.hasPrefix("//") {
+        return baseSchemeAuthority + ref
     }
-    // Split the base into scheme+authority and path. The path starts at the
-    // first "/" after the authority.
-    let schemeAuthority: String
-    let basePath: String
-    if let colonSlash = base.range(of: "://") {
-        let afterScheme = base[base.index(after: colonSlash.upperBound)...]
-        if let slash = afterScheme.firstIndex(of: "/") {
-            schemeAuthority = String(base[..<base.index(before: slash)])
-            basePath = String(base[slash...])
-        } else {
-            schemeAuthority = base
-            basePath = "/"
-        }
-    } else {
-        // No scheme in base; treat the whole base as a path.
-        schemeAuthority = ""
-        basePath = base
+    // Absolute-path ref: replace the whole path.
+    if ref.hasPrefix("/") {
+        return baseSchemeAuthority + removeDotSegments(ref)
     }
-    let merged = mergePaths(basePath: basePath, ref: ref)
-    return schemeAuthority + merged
+
+    // Relative ref: resolve against the base path's directory.
+    let dir = baseDirectory(basePath)
+    let merged = dir + ref
+    return baseSchemeAuthority + removeDotSegments(merged)
 }
 
-/// Merges a relative `ref` against a base `path`.
-private func mergePaths(basePath: String, ref: String) -> String {
-    // ref starting with "/" replaces the whole path.
-    if ref.hasPrefix("/") {
-        return ref
+/// True if `uri` begins with a valid URI scheme (`scheme:`).
+private func hasScheme(_ uri: String) -> Bool {
+    var i = uri.startIndex
+    guard let first = uri.first, first.isLetter else { return false }
+    i = uri.index(after: i)
+    while i < uri.endIndex {
+        let c = uri[i]
+        if c == ":" { return true }
+        if c.isLetter || c.isNumber || c == "+" || c == "." || c == "-" {
+            i = uri.index(after: i)
+        } else {
+            return false
+        }
     }
-    // Otherwise, resolve against the base path's directory.
-    let lastSlash = basePath.lastIndex(of: "/")
-    let dir: String
-    if let ls = lastSlash {
-        dir = String(basePath[...ls])
-    } else {
-        dir = "/"
+    return false
+}
+
+/// Splits a URI into (scheme+authority, path). The path starts at the first
+/// "/" after the authority; if there is none, the path is empty.
+private func splitURI(_ uri: String) -> (String, String) {
+    // For hierarchical URIs (scheme://authority/path), the authority ends at
+    // the first "/" after the "://".
+    if let schemeColon = uri.range(of: "://") {
+        let afterAuthorityStart = uri.index(after: schemeColon.upperBound)
+        if let slash = uri[afterAuthorityStart...].firstIndex(of: "/") {
+            let schemeAuthority = String(uri[..<slash])
+            let path = String(uri[slash...])
+            return (schemeAuthority, path)
+        }
+        // No path; the whole URI is scheme+authority.
+        return (uri, "")
     }
-    return dir + ref
+    // Opaque URI (e.g. urn:...) or a bare path: no authority, no path split.
+    if let colon = uri.firstIndex(of: ":") {
+        // Opaque URI with a scheme (urn:, tag:). Treat the whole thing as the
+        // base; there is no path to resolve against.
+        return (uri, "")
+    }
+    // No scheme; the whole string is a path.
+    return ("", uri)
+}
+
+/// The directory portion of a path: everything up to and including the last
+/// "/". If the path has no "/", the directory is "/".
+private func baseDirectory(_ path: String) -> String {
+    guard let lastSlash = path.lastIndex(of: "/") else { return "/" }
+    return String(path[...lastSlash])
+}
+
+/// Removes dot-segments from a path (RFC 3986 Appendix C).
+private func removeDotSegments(_ path: String) -> String {
+    var output = ""
+    var input = path
+    while !input.isEmpty {
+        if input.hasPrefix("../") {
+            input = String(input.dropFirst(3))
+        } else if input.hasPrefix("./") {
+            input = String(input.dropFirst(2))
+        } else if input.hasPrefix("/./") {
+            input = "/" + String(input.dropFirst(3))
+        } else if input == "/." {
+            input = "/"
+        } else if input.hasPrefix("/../") {
+            input = "/" + String(input.dropFirst(4))
+            if let lastSlash = output.lastIndex(of: "/") {
+                output = String(output[..<lastSlash])
+            }
+        } else if input == ".." {
+            input = ""
+            if let lastSlash = output.lastIndex(of: "/") {
+                output = String(output[..<lastSlash])
+            }
+        } else {
+            if let slash = input.firstIndex(of: "/") {
+                output += String(input[...slash])
+                input = String(input[input.index(after: slash)...])
+            } else {
+                output += input
+                input = ""
+            }
+        }
+    }
+    return output
 }

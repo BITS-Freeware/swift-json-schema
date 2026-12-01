@@ -17,10 +17,11 @@ public enum SchemaDialect: Sendable {
     }
 
     /// Whether `$ref` is exclusive (sibling keywords ignored) in this dialect.
+    /// In 2019-09 and 2020-12, `$ref` applies alongside sibling keywords.
     var refIsExclusive: Bool {
         switch self {
-        case .draft07, .v2019_09: return true
-        case .v2020_12: return false
+        case .draft07: return true
+        case .v2019_09, .v2020_12: return false
         }
     }
 }

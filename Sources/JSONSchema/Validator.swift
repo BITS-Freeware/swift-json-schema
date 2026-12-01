@@ -14,10 +14,12 @@ public struct Validator: Sendable {
         self.dialect = dialect
     }
 
-    /// Validates `instance` against `schema`, where `base` is the base URI in
-    /// effect at the root of `schema`.
+    /// Validates `instance` against `schema`, where `base` is the base URI the
+    /// document was loaded from. If `schema` carries the dialect's id keyword,
+    /// that refines `base` for the whole document.
     public func validate(_ instance: JSONValue, schema: JSONValue, base: String) -> Bool {
-        validate(instance, schema: schema, base: base, depth: 0)
+        let effectiveBase = resolver.base(for: schema, in: base)
+        return validate(instance, schema: schema, base: effectiveBase, depth: 0)
     }
 
     /// Guards against infinite recursion from circular `$ref`s.
