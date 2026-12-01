@@ -197,8 +197,20 @@ public struct Validator: Sendable {
                 }
             }
             if let contains = schema["contains"] {
-                let any = elements.contains(where: { validate($0, schema: contains, base: base, depth: depth) })
-                if !any { return false }
+                // `contains` requires at least `minContains` matching elements
+                // (default 1); `maxContains` caps the number of matches.
+                // Without `contains`, both min/maxContains are ignored.
+                let matching = elements.filter { validate($0, schema: contains, base: base, depth: depth) }.count
+                let minContains: Double
+                if let mc = schema["minContains"], case .number(let n) = mc {
+                    minContains = n.double
+                } else {
+                    minContains = 1
+                }
+                if Double(matching) < minContains { return false }
+                if let maxC = schema["maxContains"], case .number(let n) = maxC {
+                    if Double(matching) > n.double { return false }
+                }
             }
             if let minItems = schema["minItems"], case .number(let n) = minItems {
                 if elements.count < Int(n.double) { return false }
