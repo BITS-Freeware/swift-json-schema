@@ -12,6 +12,10 @@ let package = Package(
     ],
     targets: [
         .target(name: "JSONSchema"),
+        .executableTarget(
+            name: "Benchmark",
+            dependencies: ["JSONSchema"]
+        ),
         .testTarget(
             name: "JSONSchemaTests",
             dependencies: ["JSONSchema"],

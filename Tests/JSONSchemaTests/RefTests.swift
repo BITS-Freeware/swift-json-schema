@@ -1,7 +1,7 @@
 import XCTest
 import JSONSchema
 
-final class DebugRefTests: XCTestCase {
+final class RefTests: XCTestCase {
     func testBaseURIChange() throws {
         let schema: JSONValue = .object([
             ("$id", .string("http://localhost:1234/")),
@@ -18,9 +18,9 @@ final class DebugRefTests: XCTestCase {
         let resolver = SchemaResolver(root: schema, external: external, dialect: .v2020_12)
         let validator = Validator(resolver: resolver, dialect: .v2020_12)
         let data1: JSONValue = .array([.array([.number(JSONNumber(1))])])
-        print("DEBUG [[1]] valid:", validator.validate(data1, schema: schema, base: SchemaResolver.defaultBase))
         let data2: JSONValue = .array([.array([.string("a")])])
-        print("DEBUG [[\"a\"]] valid:", validator.validate(data2, schema: schema, base: SchemaResolver.defaultBase))
+        XCTAssertTrue(validator.validate(data1, schema: schema, base: SchemaResolver.defaultBase))
+        XCTAssertFalse(validator.validate(data2, schema: schema, base: SchemaResolver.defaultBase))
     }
 
     func testURN() throws {
@@ -34,6 +34,6 @@ final class DebugRefTests: XCTestCase {
         let resolver = SchemaResolver(root: schema, external: [:], dialect: .v2020_12)
         let validator = Validator(resolver: resolver, dialect: .v2020_12)
         let data: JSONValue = .object([("foo", .number(JSONNumber(37)))])
-        print("DEBUG URN {foo:37} valid:", validator.validate(data, schema: schema, base: SchemaResolver.defaultBase))
+        XCTAssertTrue(validator.validate(data, schema: schema, base: SchemaResolver.defaultBase))
     }
 }
