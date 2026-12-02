@@ -7,9 +7,11 @@
 
 ## Needs the Maintainer
 
-- Move to BITS-Freeware (per ROADMAP M7, after v0.1.0).
+- Nothing.
 
 ## Log
+
+- 2026-12-02: moved to BITS-Freeware/swift-json-schema.
 
 - 2026-11-30: repository set up with README, AGENTS, ROADMAP and STATUS.
 - 2026-11-30: M0 done — JSON value type, scalar-based parser (fixes combining-mark desync), serializer, validator skeleton, conformance runner (1477/3528 pass), check.sh + CI. Pushed e127127.
