@@ -1,9 +1,8 @@
 # Status
 
-- **Current milestone:** M6 — Formats and output
-- **Last done:** M5 done — all required files pass for draft-07, 2019-09 and 2020-12. Total 3528/3528.
-- **In progress (M6):** `format` assertions behind a `validateFormats` option (default off). `Formats.swift` implements date-time, date, time, duration, email, idn-email, hostname, idn-hostname, ipv4, ipv6, ip-address, uri, uri-reference, iri, iri-reference, uri-template, json-pointer, relative-json-pointer, uuid, regex. Conformance runner now loads the `optional/` subdirectory (marked `(optional)`). Fixed the ISO 8601 duration parser (number-then-unit). `format` is now checked in the main `validate` (gated on `validateFormats`, not `validationEnabled`) so it fires even when the validation vocabulary is off; `SchemaResolver.formatAssertionEnabled(root:)` detects the format-assertion vocabulary from the schema's metaschema. Optional format files: format-regex 12/12, format-time (leap seconds, not recommended) 10/14, format-assertion 4/4.
-- **Next step:** (1) implement flag/basic/detailed output formats with tests; (2) split `Formats.swift` (633 lines) into smaller files.
+- **Current milestone:** M6 — Formats and output (DONE)
+- **Last done:** M6 done — format assertions behind a `validateFormats` option (default off) and flag/basic/detailed output formats. `format` is checked in the main `validate` (gated on `validateFormats`, not `validationEnabled`) so it fires even when the validation vocabulary is off; `SchemaResolver.formatAssertionEnabled(root:)` detects the format-assertion vocabulary. Output formats: `Validator.validate` (flag, `Bool`), `validateBasic` (flat `[ValidationError]` with JSON-pointer path + keyword + message), `validateDetailed` (`ValidationResult` tree mirroring applicators, `allErrors` flattens). Implemented in `DetailedValidation.swift` (separate `DetailedValidator`, flag path untouched). 10 output-format tests pass. Optional format files: format-regex 12/12, format-time (leap seconds, not recommended) 10/14, format-assertion 4/4. Total 5783/6325.
+- **Next step:** M7 — performance benchmark (`docs/PERF.md`), API guide, `CHANGELOG.md`, tag `v0.1.0`.
 - **Blocked on:** nothing.
 
 ## Needs the Maintainer
@@ -23,3 +22,4 @@
 - 2026-12-01: 2019-09 `$recursiveRef`/`$recursiveAnchor` implemented (nearest-anchor dynamic-scope resolution). recursiveRef 36/36, unevaluatedItems 56/56, unevaluatedProperties 129/129. Total 3517/3528. Pushed 14bbb25.
 - 2026-12-01: M5 done — draft-07 boolean `dependencies` schemas, fragment-only `$id` anchor registration, sibling `$id`/`$ref` base-URI rule (fragment-only refs resolve against node base, doc-part refs against parent base). Total 3528/3528. Pushed (pending).
 - 2026-12-01: M6 format-assertion vocabulary detection — `format` checked in main `validate` (gated on `validateFormats`), `SchemaResolver.formatAssertionEnabled(root:)` reads the metaschema's `$vocabulary`. format-assertion 4/4. Total 5783/6325. Pushed (pending).
+- 2026-12-02: M6 done — flag/basic/detailed output formats (`validateBasic` flat list, `validateDetailed` tree) in `DetailedValidation.swift`, 10 output-format tests. Total 5783/6325. Pushed (pending).
