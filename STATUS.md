@@ -1,13 +1,13 @@
 # Status
 
-- **Current milestone:** M6 — Formats and output (DONE)
-- **Last done:** M6 done — format assertions behind a `validateFormats` option (default off) and flag/basic/detailed output formats. `format` is checked in the main `validate` (gated on `validateFormats`, not `validationEnabled`) so it fires even when the validation vocabulary is off; `SchemaResolver.formatAssertionEnabled(root:)` detects the format-assertion vocabulary. Output formats: `Validator.validate` (flag, `Bool`), `validateBasic` (flat `[ValidationError]` with JSON-pointer path + keyword + message), `validateDetailed` (`ValidationResult` tree mirroring applicators, `allErrors` flattens). Implemented in `DetailedValidation.swift` (separate `DetailedValidator`, flag path untouched). 10 output-format tests pass. Optional format files: format-regex 12/12, format-time (leap seconds, not recommended) 10/14, format-assertion 4/4. Total 5783/6325.
-- **Next step:** M7 — performance benchmark (`docs/PERF.md`), API guide, `CHANGELOG.md`, tag `v0.1.0`.
+- **Current milestone:** M7 — Performance, documentation and 0.1.0 (DONE)
+- **Last done:** M7 done — benchmark target (`Sources/Benchmark`) recorded in `docs/PERF.md`, API guide (`docs/API.md`), `CHANGELOG.md`, and tag `v0.1.0` pushed with CI green. Also converted the debug ref test into a real `RefTests` (assertions, no prints). Total 5783/6325.
+- **Next step:** none — all milestones complete.
 - **Blocked on:** nothing.
 
 ## Needs the Maintainer
 
-- Nothing yet.
+- Move to BITS-Freeware (per ROADMAP M7, after v0.1.0).
 
 ## Log
 
@@ -23,3 +23,4 @@
 - 2026-12-01: M5 done — draft-07 boolean `dependencies` schemas, fragment-only `$id` anchor registration, sibling `$id`/`$ref` base-URI rule (fragment-only refs resolve against node base, doc-part refs against parent base). Total 3528/3528. Pushed (pending).
 - 2026-12-01: M6 format-assertion vocabulary detection — `format` checked in main `validate` (gated on `validateFormats`), `SchemaResolver.formatAssertionEnabled(root:)` reads the metaschema's `$vocabulary`. format-assertion 4/4. Total 5783/6325. Pushed (pending).
 - 2026-12-02: M6 done — flag/basic/detailed output formats (`validateBasic` flat list, `validateDetailed` tree) in `DetailedValidation.swift`, 10 output-format tests. Total 5783/6325. Pushed (pending).
+- 2026-12-02: M7 done — benchmark target + `docs/PERF.md`, `docs/API.md`, `CHANGELOG.md`, debug ref test converted to `RefTests`. Tag `v0.1.0` pushed with CI green. Total 5783/6325.
