@@ -49,7 +49,8 @@ public enum JSONValue: Sendable {
     /// The value for `key` in an object, or nil.
     public subscript(key: String) -> JSONValue? {
         guard case .object(let entries) = self else { return nil }
-        for entry in entries where entry.0 == key {
+        // Keys match by exact code points, not canonical equivalence.
+        for entry in entries where entry.0.utf8.elementsEqual(key.utf8) {
             return entry.1
         }
         return nil
@@ -75,7 +76,7 @@ extension JSONValue: Equatable {
             // JSON string equality is by exact code points, not by Unicode
             // canonical equivalence (Swift's `==` treats "ä" and "a\u{308}"
             // as equal; JSON does not).
-            return Array(a.unicodeScalars) == Array(b.unicodeScalars)
+            return a.utf8.elementsEqual(b.utf8)
         case (.array(let a), .array(let b)):
             guard a.count == b.count else { return false }
             for i in a.indices where a[i] != b[i] { return false }
@@ -84,13 +85,46 @@ extension JSONValue: Equatable {
             // JSON object equality is by key/value pairs, independent of
             // property order.
             guard a.count == b.count else { return false }
+            // Keys compare by exact code points; index `b` so large objects
+            // do not cost O(n^2).
+            var index: [ScalarKey: JSONValue] = [:]
+            index.reserveCapacity(b.count)
+            for (key, value) in b where index[ScalarKey(key)] == nil { index[ScalarKey(key)] = value }
             for (key, value) in a {
-                guard let other = b.first(where: { $0.0 == key }) else { return false }
-                if value != other.1 { return false }
+                guard let other = index[ScalarKey(key)] else { return false }
+                if value != other { return false }
             }
             return true
         default:
             return false
+        }
+    }
+}
+
+extension JSONValue: Hashable {
+    /// Consistent with `==`: object hashing ignores key order, numbers hash by
+    /// exact value, strings by code points.
+    public func hash(into hasher: inout Hasher) {
+        switch self {
+        case .null: hasher.combine(0)
+        case .bool(let b): hasher.combine(1); hasher.combine(b)
+        case .number(let n): hasher.combine(2); hasher.combine(n)
+        case .string(let s): hasher.combine(3); hasher.combine(ScalarKey(s))
+        case .array(let a):
+            hasher.combine(4)
+            hasher.combine(a.count)
+            for e in a { hasher.combine(e) }
+        case .object(let entries):
+            hasher.combine(5)
+            hasher.combine(entries.count)
+            var sum = 0
+            for (k, v) in entries {
+                var h = Hasher()
+                h.combine(ScalarKey(k))
+                h.combine(v)
+                sum = sum &+ h.finalize()
+            }
+            hasher.combine(sum)
         }
     }
 }
