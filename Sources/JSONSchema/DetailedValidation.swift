@@ -77,36 +77,43 @@ public struct DetailedValidator: Sendable {
     private let resolver: SchemaResolver
     private let dialect: SchemaDialect
     private let validateFormats: Bool
+    private let limits: ValidationLimits
 
-    public init(resolver: SchemaResolver, dialect: SchemaDialect, validateFormats: Bool = false) {
+    public init(resolver: SchemaResolver, dialect: SchemaDialect, validateFormats: Bool = false, limits: ValidationLimits = ValidationLimits()) {
         self.resolver = resolver
         self.dialect = dialect
         self.validateFormats = validateFormats
+        self.limits = limits
     }
 
     /// Detailed output: a tree mirroring the schema applicators.
     public func validateDetailed(_ instance: JSONValue, schema: JSONValue, base: String) -> ValidationResult {
-        walk(instance, schema: schema, base: base, instancePath: "")
+        walk(instance, depth: 0, schema: schema, base: base, instancePath: "")
     }
 
     /// Basic output: a flat list of every error in the instance.
     public func validateBasic(_ instance: JSONValue, schema: JSONValue, base: String) -> [ValidationError] {
-        walk(instance, schema: schema, base: base, instancePath: "").allErrors
+        walk(instance, depth: 0, schema: schema, base: base, instancePath: "").allErrors
     }
 
     // MARK: Walk
 
-    private func walk(_ instance: JSONValue, schema: JSONValue, base: String, instancePath: String) -> ValidationResult {
+    private func walk(_ instance: JSONValue, depth: Int, schema: JSONValue, base: String, instancePath: String) -> ValidationResult {
         var errors: [ValidationError] = []
         var children: [ValidationChild] = []
+
+        if depth > limits.maxDepth {
+            let error = ValidationError(instancePath: instancePath, keyword: "depth", message: "schema nesting deeper than \(limits.maxDepth)")
+            return ValidationResult(valid: false, errors: [error], children: [])
+        }
 
         // `$ref`.
         if let ref = schema["$ref"], case .string(let refStr) = ref {
             if let target = resolver.resolve(refStr, against: base) {
-                let child = walk(instance, schema: target.schema, base: target.base, instancePath: instancePath)
+                let child = walk(instance, depth: depth + 1, schema: target.schema, base: target.base, instancePath: instancePath)
                 children.append(ValidationChild(keyword: "$ref", label: refStr, instancePath: instancePath, result: child))
                 if !dialect.refIsExclusive {
-                    let sib = walkKeywords(instance, schema: schema, base: base, instancePath: instancePath, skipRef: true)
+                    let sib = walkKeywords(instance, depth: depth + 1, schema: schema, base: base, instancePath: instancePath, skipRef: true)
                     errors += sib.errors
                     children += sib.children
                 }
@@ -116,7 +123,7 @@ public struct DetailedValidator: Sendable {
             return finish(instance, schema: schema, base: base, instancePath: instancePath, errors: errors, children: children)
         }
 
-        let kw = walkKeywords(instance, schema: schema, base: base, instancePath: instancePath)
+        let kw = walkKeywords(instance, depth: depth + 1, schema: schema, base: base, instancePath: instancePath)
         errors += kw.errors
         children += kw.children
         return finish(instance, schema: schema, base: base, instancePath: instancePath, errors: errors, children: children)
@@ -124,7 +131,7 @@ public struct DetailedValidator: Sendable {
 
     /// Applies every keyword except `$ref` (unless `skipRef`), recording
     /// errors and children.
-    private func walkKeywords(_ instance: JSONValue, schema: JSONValue, base: String, instancePath: String, skipRef: Bool = false) -> (errors: [ValidationError], children: [ValidationChild]) {
+    private func walkKeywords(_ instance: JSONValue, depth: Int, schema: JSONValue, base: String, instancePath: String, skipRef: Bool = false) -> (errors: [ValidationError], children: [ValidationChild]) {
         var errors: [ValidationError] = []
         var children: [ValidationChild] = []
 
@@ -132,7 +139,7 @@ public struct DetailedValidator: Sendable {
         if let allOf = schema["allOf"], case .array(let schemas) = allOf {
             for (i, s) in schemas.enumerated() {
                 let childBase = resolver.base(for: s, in: base)
-                let r = walk(instance, schema: s, base: childBase, instancePath: instancePath)
+                let r = walk(instance, depth: depth + 1, schema: s, base: childBase, instancePath: instancePath)
                 children.append(ValidationChild(keyword: "allOf", label: String(i), instancePath: instancePath, result: r))
             }
         }
@@ -140,7 +147,7 @@ public struct DetailedValidator: Sendable {
             var anyValid = false
             for (i, s) in schemas.enumerated() {
                 let childBase = resolver.base(for: s, in: base)
-                let r = walk(instance, schema: s, base: childBase, instancePath: instancePath)
+                let r = walk(instance, depth: depth + 1, schema: s, base: childBase, instancePath: instancePath)
                 if r.valid { anyValid = true }
                 children.append(ValidationChild(keyword: "anyOf", label: String(i), instancePath: instancePath, result: r))
             }
@@ -152,7 +159,7 @@ public struct DetailedValidator: Sendable {
             var count = 0
             for (i, s) in schemas.enumerated() {
                 let childBase = resolver.base(for: s, in: base)
-                let r = walk(instance, schema: s, base: childBase, instancePath: instancePath)
+                let r = walk(instance, depth: depth + 1, schema: s, base: childBase, instancePath: instancePath)
                 if r.valid { count += 1 }
                 children.append(ValidationChild(keyword: "oneOf", label: String(i), instancePath: instancePath, result: r))
             }
@@ -162,7 +169,7 @@ public struct DetailedValidator: Sendable {
         }
         if let not = schema["not"] {
             let childBase = resolver.base(for: not, in: base)
-            let r = walk(instance, schema: not, base: childBase, instancePath: instancePath)
+            let r = walk(instance, depth: depth + 1, schema: not, base: childBase, instancePath: instancePath)
             children.append(ValidationChild(keyword: "not", label: "", instancePath: instancePath, result: r))
             if r.valid {
                 errors.append(ValidationError(instancePath: instancePath, keyword: "not", message: "must not be valid against the not schema"))
@@ -170,17 +177,17 @@ public struct DetailedValidator: Sendable {
         }
         if let ifSchema = schema["if"] {
             let ifBase = resolver.base(for: ifSchema, in: base)
-            let ifResult = walk(instance, schema: ifSchema, base: ifBase, instancePath: instancePath)
+            let ifResult = walk(instance, depth: depth + 1, schema: ifSchema, base: ifBase, instancePath: instancePath)
             children.append(ValidationChild(keyword: "if", label: "", instancePath: instancePath, result: ifResult))
             if ifResult.valid {
                 if let then = schema["then"] {
                     let thenBase = resolver.base(for: then, in: base)
-                    let r = walk(instance, schema: then, base: thenBase, instancePath: instancePath)
+                    let r = walk(instance, depth: depth + 1, schema: then, base: thenBase, instancePath: instancePath)
                     children.append(ValidationChild(keyword: "then", label: "", instancePath: instancePath, result: r))
                 }
             } else if let elseSchema = schema["else"] {
                 let elseBase = resolver.base(for: elseSchema, in: base)
-                let r = walk(instance, schema: elseSchema, base: elseBase, instancePath: instancePath)
+                let r = walk(instance, depth: depth + 1, schema: elseSchema, base: elseBase, instancePath: instancePath)
                 children.append(ValidationChild(keyword: "else", label: "", instancePath: instancePath, result: r))
 
             }
@@ -192,7 +199,7 @@ public struct DetailedValidator: Sendable {
                 for (key, propSchema) in props {
                     if let value = instance[key] {
                         let childBase = resolver.base(for: propSchema, in: base)
-                        let r = walk(value, schema: propSchema, base: childBase, instancePath: pointer(instancePath, key))
+                        let r = walk(value, depth: depth + 1, schema: propSchema, base: childBase, instancePath: pointer(instancePath, key))
                         children.append(ValidationChild(keyword: "properties", label: key, instancePath: pointer(instancePath, key), result: r))
 
                     }
@@ -200,11 +207,15 @@ public struct DetailedValidator: Sendable {
             }
             if let patternProperties = schema["patternProperties"], case .object(let pprops) = patternProperties {
                 for (pattern, propSchema) in pprops {
-                    guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+                    let box = LimitBox()
+                    guard let regex = limits.compile(pattern, box: box) else {
+                        errors.append(ValidationError(instancePath: instancePath, keyword: "patternProperties", message: box.failure?.description ?? "unusable pattern"))
+                        continue
+                    }
                     for key in instance.keys where matches(regex, key) {
                         if let value = instance[key] {
                             let childBase = resolver.base(for: propSchema, in: base)
-                            let r = walk(value, schema: propSchema, base: childBase, instancePath: pointer(instancePath, key))
+                            let r = walk(value, depth: depth + 1, schema: propSchema, base: childBase, instancePath: pointer(instancePath, key))
                             children.append(ValidationChild(keyword: "patternProperties", label: pattern, instancePath: pointer(instancePath, key), result: r))
 
                         }
@@ -213,7 +224,7 @@ public struct DetailedValidator: Sendable {
             }
             if let additionalProperties = schema["additionalProperties"] {
                 let matched = objectKeysMatched(instance, schema: schema, base: base)
-                for key in instance.keys where !matched.contains(key) {
+                for key in instance.keys where !matched.contains(ScalarKey(key)) {
                     if let value = instance[key] {
                         switch additionalProperties {
                         case .bool(let b):
@@ -222,7 +233,7 @@ public struct DetailedValidator: Sendable {
                             }
                         case .object:
                             let childBase = resolver.base(for: additionalProperties, in: base)
-                            let r = walk(value, schema: additionalProperties, base: childBase, instancePath: pointer(instancePath, key))
+                            let r = walk(value, depth: depth + 1, schema: additionalProperties, base: childBase, instancePath: pointer(instancePath, key))
                             children.append(ValidationChild(keyword: "additionalProperties", label: key, instancePath: pointer(instancePath, key), result: r))
 
                         default:
@@ -234,7 +245,7 @@ public struct DetailedValidator: Sendable {
             if let propertyNames = schema["propertyNames"] {
                 for key in instance.keys {
                     let childBase = resolver.base(for: propertyNames, in: base)
-                    let r = walk(JSONValue.string(key), schema: propertyNames, base: childBase, instancePath: pointer(instancePath, key))
+                    let r = walk(JSONValue.string(key), depth: depth + 1, schema: propertyNames, base: childBase, instancePath: pointer(instancePath, key))
                     children.append(ValidationChild(keyword: "propertyNames", label: key, instancePath: pointer(instancePath, key), result: r))
 
                 }
@@ -242,7 +253,7 @@ public struct DetailedValidator: Sendable {
             if let dependentSchemas = schema["dependentSchemas"], case .object(let deps) = dependentSchemas {
                 for (prop, depSchema) in deps where instance[prop] != nil {
                     let childBase = resolver.base(for: depSchema, in: base)
-                    let r = walk(instance, schema: depSchema, base: childBase, instancePath: instancePath)
+                    let r = walk(instance, depth: depth + 1, schema: depSchema, base: childBase, instancePath: instancePath)
                     children.append(ValidationChild(keyword: "dependentSchemas", label: prop, instancePath: instancePath, result: r))
 
                 }
@@ -252,7 +263,7 @@ public struct DetailedValidator: Sendable {
                     switch dep {
                     case .object:
                         let childBase = resolver.base(for: dep, in: base)
-                        let r = walk(instance, schema: dep, base: childBase, instancePath: instancePath)
+                        let r = walk(instance, depth: depth + 1, schema: dep, base: childBase, instancePath: instancePath)
                         children.append(ValidationChild(keyword: "dependencies", label: prop, instancePath: instancePath, result: r))
 
                     case .array(let requiredProps):
@@ -281,7 +292,7 @@ public struct DetailedValidator: Sendable {
                     case .array(let tuple):
                         for (i, element) in elements.enumerated() where i < tuple.count {
                             let childBase = resolver.base(for: tuple[i], in: base)
-                            let r = walk(element, schema: tuple[i], base: childBase, instancePath: pointer(instancePath, i))
+                            let r = walk(element, depth: depth + 1, schema: tuple[i], base: childBase, instancePath: pointer(instancePath, i))
                             children.append(ValidationChild(keyword: "items", label: String(i), instancePath: pointer(instancePath, i), result: r))
 
                         }
@@ -294,7 +305,7 @@ public struct DetailedValidator: Sendable {
                                     }
                                 case .object:
                                     let childBase = resolver.base(for: additionalItems, in: base)
-                                    let r = walk(element, schema: additionalItems, base: childBase, instancePath: pointer(instancePath, i))
+                                    let r = walk(element, depth: depth + 1, schema: additionalItems, base: childBase, instancePath: pointer(instancePath, i))
                                     children.append(ValidationChild(keyword: "additionalItems", label: String(i), instancePath: pointer(instancePath, i), result: r))
 
                                 default:
@@ -305,7 +316,7 @@ public struct DetailedValidator: Sendable {
                     default:
                         for (i, element) in elements.enumerated() {
                             let childBase = resolver.base(for: items, in: base)
-                            let r = walk(element, schema: items, base: childBase, instancePath: pointer(instancePath, i))
+                            let r = walk(element, depth: depth + 1, schema: items, base: childBase, instancePath: pointer(instancePath, i))
                             children.append(ValidationChild(keyword: "items", label: String(i), instancePath: pointer(instancePath, i), result: r))
 
                         }
@@ -317,7 +328,7 @@ public struct DetailedValidator: Sendable {
                     case .array(let tuple):
                         for (i, element) in elements.enumerated() where i < tuple.count {
                             let childBase = resolver.base(for: tuple[i], in: base)
-                            let r = walk(element, schema: tuple[i], base: childBase, instancePath: pointer(instancePath, i))
+                            let r = walk(element, depth: depth + 1, schema: tuple[i], base: childBase, instancePath: pointer(instancePath, i))
                             children.append(ValidationChild(keyword: "items", label: String(i), instancePath: pointer(instancePath, i), result: r))
 
                         }
@@ -330,7 +341,7 @@ public struct DetailedValidator: Sendable {
                                     }
                                 case .object:
                                     let childBase = resolver.base(for: additionalItems, in: base)
-                                    let r = walk(element, schema: additionalItems, base: childBase, instancePath: pointer(instancePath, i))
+                                    let r = walk(element, depth: depth + 1, schema: additionalItems, base: childBase, instancePath: pointer(instancePath, i))
                                     children.append(ValidationChild(keyword: "additionalItems", label: String(i), instancePath: pointer(instancePath, i), result: r))
 
                                 default:
@@ -341,7 +352,7 @@ public struct DetailedValidator: Sendable {
                     default:
                         for (i, element) in elements.enumerated() {
                             let childBase = resolver.base(for: items, in: base)
-                            let r = walk(element, schema: items, base: childBase, instancePath: pointer(instancePath, i))
+                            let r = walk(element, depth: depth + 1, schema: items, base: childBase, instancePath: pointer(instancePath, i))
                             children.append(ValidationChild(keyword: "items", label: String(i), instancePath: pointer(instancePath, i), result: r))
 
                         }
@@ -351,7 +362,7 @@ public struct DetailedValidator: Sendable {
                 if let prefixItems = schema["prefixItems"], case .array(let prefix) = prefixItems {
                     for (i, element) in elements.enumerated() where i < prefix.count {
                         let childBase = resolver.base(for: prefix[i], in: base)
-                        let r = walk(element, schema: prefix[i], base: childBase, instancePath: pointer(instancePath, i))
+                        let r = walk(element, depth: depth + 1, schema: prefix[i], base: childBase, instancePath: pointer(instancePath, i))
                         children.append(ValidationChild(keyword: "prefixItems", label: String(i), instancePath: pointer(instancePath, i), result: r))
 
                     }
@@ -360,7 +371,7 @@ public struct DetailedValidator: Sendable {
                     let start = prefixCount(schema)
                     for (i, element) in elements.enumerated() where i >= start {
                         let childBase = resolver.base(for: items, in: base)
-                        let r = walk(element, schema: items, base: childBase, instancePath: pointer(instancePath, i))
+                        let r = walk(element, depth: depth + 1, schema: items, base: childBase, instancePath: pointer(instancePath, i))
                         children.append(ValidationChild(keyword: "items", label: String(i), instancePath: pointer(instancePath, i), result: r))
 
                     }
@@ -370,7 +381,7 @@ public struct DetailedValidator: Sendable {
                 let containsBase = resolver.base(for: contains, in: base)
                 var matching = 0
                 for (i, element) in elements.enumerated() {
-                    let r = walk(element, schema: contains, base: containsBase, instancePath: pointer(instancePath, i))
+                    let r = walk(element, depth: depth + 1, schema: contains, base: containsBase, instancePath: pointer(instancePath, i))
                     if r.valid { matching += 1 }
                     children.append(ValidationChild(keyword: "contains", label: String(i), instancePath: pointer(instancePath, i), result: r))
                 }
@@ -379,7 +390,7 @@ public struct DetailedValidator: Sendable {
                     return 1
                 }()
                 if Double(matching) < minContains {
-                    errors.append(ValidationError(instancePath: instancePath, keyword: "contains", message: "fewer than \(Int(minContains)) items match the contains schema"))
+                    errors.append(ValidationError(instancePath: instancePath, keyword: "contains", message: "fewer than \(JSONNumber(minContains).clampedInt) items match the contains schema"))
                 }
             }
         }
@@ -426,52 +437,59 @@ public struct DetailedValidator: Sendable {
             }
         }
         if let maxProperties = schema["maxProperties"], case .number(let n) = maxProperties {
-            if case .object(let entries) = instance, entries.count > Int(n.double) {
-                errors.append(ValidationError(instancePath: instancePath, keyword: "maxProperties", message: "has \(entries.count) properties, max \(Int(n.double))"))
+            if case .object(let entries) = instance, entries.count > n.clampedInt {
+                errors.append(ValidationError(instancePath: instancePath, keyword: "maxProperties", message: "has \(entries.count) properties, max \(n.clampedInt)"))
             }
         }
         if let minProperties = schema["minProperties"], case .number(let n) = minProperties {
-            if case .object(let entries) = instance, entries.count < Int(n.double) {
-                errors.append(ValidationError(instancePath: instancePath, keyword: "minProperties", message: "has \(entries.count) properties, min \(Int(n.double))"))
+            if case .object(let entries) = instance, entries.count < n.clampedInt {
+                errors.append(ValidationError(instancePath: instancePath, keyword: "minProperties", message: "has \(entries.count) properties, min \(n.clampedInt)"))
             }
         }
         if let maxLength = schema["maxLength"], case .number(let n) = maxLength {
-            if case .string(let s) = instance, s.count > Int(n.double) {
-                errors.append(ValidationError(instancePath: instancePath, keyword: "maxLength", message: "length \(s.count) exceeds max \(Int(n.double))"))
+            if case .string(let s) = instance, s.unicodeScalars.count > n.clampedInt {
+                errors.append(ValidationError(instancePath: instancePath, keyword: "maxLength", message: "length \(s.unicodeScalars.count) exceeds max \(n.clampedInt)"))
             }
         }
         if let minLength = schema["minLength"], case .number(let n) = minLength {
-            if case .string(let s) = instance, s.count < Int(n.double) {
-                errors.append(ValidationError(instancePath: instancePath, keyword: "minLength", message: "length \(s.count) below min \(Int(n.double))"))
+            if case .string(let s) = instance, s.unicodeScalars.count < n.clampedInt {
+                errors.append(ValidationError(instancePath: instancePath, keyword: "minLength", message: "length \(s.unicodeScalars.count) below min \(n.clampedInt)"))
             }
         }
         if let pattern = schema["pattern"], case .string(let p) = pattern {
             if case .string(let s) = instance {
-                guard let regex = try? NSRegularExpression(pattern: p) else {
-                    errors.append(ValidationError(instancePath: instancePath, keyword: "pattern", message: "invalid pattern"))
-                    return errors
-                }
-                if !matches(regex, s) {
+                let box = LimitBox()
+                if let regex = limits.compile(p, box: box),
+                   let ok = limits.match(regex, s, box: box), !ok {
                     errors.append(ValidationError(instancePath: instancePath, keyword: "pattern", message: "does not match pattern"))
+                }
+                if let failure = box.failure {
+                    errors.append(ValidationError(instancePath: instancePath, keyword: "pattern", message: failure.description))
                 }
             }
         }
         if case .number(let num) = instance {
-            if let maximum = schema["maximum"], case .number(let m) = maximum, num.double > m.double {
+            if let maximum = schema["maximum"], case .number(let m) = maximum, num.compared(to: m) > 0 {
                 errors.append(ValidationError(instancePath: instancePath, keyword: "maximum", message: "\(num) exceeds maximum \(m)"))
             }
-            if let minimum = schema["minimum"], case .number(let m) = minimum, num.double < m.double {
+            if let minimum = schema["minimum"], case .number(let m) = minimum, num.compared(to: m) < 0 {
                 errors.append(ValidationError(instancePath: instancePath, keyword: "minimum", message: "\(num) below minimum \(m)"))
             }
-            if let exclusiveMaximum = schema["exclusiveMaximum"], case .number(let m) = exclusiveMaximum, num.double >= m.double {
+            if let exclusiveMaximum = schema["exclusiveMaximum"], case .number(let m) = exclusiveMaximum, num.compared(to: m) >= 0 {
                 errors.append(ValidationError(instancePath: instancePath, keyword: "exclusiveMaximum", message: "\(num) not less than \(m)"))
             }
-            if let exclusiveMinimum = schema["exclusiveMinimum"], case .number(let m) = exclusiveMinimum, num.double <= m.double {
+            if let exclusiveMinimum = schema["exclusiveMinimum"], case .number(let m) = exclusiveMinimum, num.compared(to: m) <= 0 {
                 errors.append(ValidationError(instancePath: instancePath, keyword: "exclusiveMinimum", message: "\(num) not greater than \(m)"))
             }
             if let multipleOf = schema["multipleOf"], case .number(let m) = multipleOf, m.double != 0 {
                 let quotient = num.double / m.double
-                if !quotient.isFinite || (quotient - quotient.rounded()).magnitude > 1e-9 {
+                let multiple: Bool
+                if let exact = num.isExactMultiple(of: m) {
+                    multiple = exact
+                } else {
+                    multiple = quotient.isFinite && (quotient - quotient.rounded()).magnitude <= 1e-9 * max(1, quotient.magnitude)
+                }
+                if !multiple {
                     errors.append(ValidationError(instancePath: instancePath, keyword: "multipleOf", message: "\(num) is not a multiple of \(m)"))
                 }
             }
@@ -491,15 +509,15 @@ public struct DetailedValidator: Sendable {
         return 0
     }
 
-    private func objectKeysMatched(_ instance: JSONValue, schema: JSONValue, base: String) -> Set<String> {
-        var matched = Set<String>()
+    private func objectKeysMatched(_ instance: JSONValue, schema: JSONValue, base: String) -> Set<ScalarKey> {
+        var matched = Set<ScalarKey>()
         if let properties = schema["properties"], case .object(let props) = properties {
-            for (key, _) in props { matched.insert(key) }
+            for (key, _) in props { matched.insert(ScalarKey(key)) }
         }
         if let patternProperties = schema["patternProperties"], case .object(let pprops) = patternProperties {
             for (pattern, _) in pprops {
-                guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
-                for key in instance.keys where matches(regex, key) { matched.insert(key) }
+                guard let regex = limits.compile(pattern, box: nil) else { continue }
+                for key in instance.keys where matches(regex, key) { matched.insert(ScalarKey(key)) }
             }
         }
         return matched
@@ -560,8 +578,7 @@ public struct DetailedValidator: Sendable {
     }
 
     private func matches(_ regex: NSRegularExpression, _ string: String) -> Bool {
-        let range = NSRange(string.startIndex..., in: string)
-        return regex.firstMatch(in: string, options: [], range: range) != nil
+        limits.match(regex, string, box: nil) ?? false
     }
 }
 
@@ -570,13 +587,13 @@ public struct DetailedValidator: Sendable {
 public extension Validator {
     /// Basic output: a flat list of every error in the instance.
     func validateBasic(_ instance: JSONValue, schema: JSONValue, base: String) -> [ValidationError] {
-        DetailedValidator(resolver: resolver, dialect: dialect, validateFormats: validateFormats)
+        DetailedValidator(resolver: resolver, dialect: dialect, validateFormats: validateFormats, limits: limits)
             .validateBasic(instance, schema: schema, base: base)
     }
 
     /// Detailed output: a tree mirroring the schema applicators.
     func validateDetailed(_ instance: JSONValue, schema: JSONValue, base: String) -> ValidationResult {
-        DetailedValidator(resolver: resolver, dialect: dialect, validateFormats: validateFormats)
+        DetailedValidator(resolver: resolver, dialect: dialect, validateFormats: validateFormats, limits: limits)
             .validateDetailed(instance, schema: schema, base: base)
     }
 }

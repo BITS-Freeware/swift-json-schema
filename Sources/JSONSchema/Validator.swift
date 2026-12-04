@@ -11,7 +11,7 @@ import Foundation
 /// (`prefixItems`, `items`, `allOf`, `anyOf`, `oneOf`, `if`/`then`/`else`,
 /// `$ref`) validates it. `not` never contributes.
 struct Evaluated: Sendable {
-    var properties: Set<String> = []
+    var properties: Set<ScalarKey> = []
     var items: Set<Int> = []
 
     mutating func merge(_ other: Evaluated) {
@@ -35,17 +35,45 @@ public struct Validator: Sendable {
     /// vocabulary is active) and the draft-07/2019-09 convention that format
     /// is advisory.
     let validateFormats: Bool
+    /// Depth, regular-expression and input-size limits.
+    public let limits: ValidationLimits
+    /// Collects the first limit failure of the call in progress.
+    var box: LimitBox?
 
-    public init(resolver: SchemaResolver, dialect: SchemaDialect, validateFormats: Bool = false) {
+    public init(resolver: SchemaResolver, dialect: SchemaDialect, validateFormats: Bool = false, limits: ValidationLimits = ValidationLimits()) {
         self.resolver = resolver
         self.dialect = dialect
         self.validateFormats = validateFormats
+        self.limits = limits
     }
 
     /// Validates `instance` against `schema`, where `base` is the base URI the
     /// document was loaded from. If `schema` carries the dialect's id keyword,
     /// that refines `base` for the whole document.
+    ///
+    /// Returns false when a limit is hit (nesting deeper than
+    /// `limits.maxDepth`, or an unusable `pattern`); use `validateChecked` to
+    /// tell that apart from an instance that is simply invalid.
     public func validate(_ instance: JSONValue, schema: JSONValue, base: String) -> Bool {
+        var call = self
+        let box = LimitBox()
+        call.box = box
+        let result = call.run(instance, schema: schema, base: base)
+        return result && box.failure == nil
+    }
+
+    /// Like `validate`, but throws `ValidationLimitError` when a limit stops
+    /// validation instead of reporting the instance as invalid.
+    public func validateChecked(_ instance: JSONValue, schema: JSONValue, base: String) throws -> Bool {
+        var call = self
+        let box = LimitBox()
+        call.box = box
+        let result = call.run(instance, schema: schema, base: base)
+        if let failure = box.failure { throw failure }
+        return result
+    }
+
+    private func run(_ instance: JSONValue, schema: JSONValue, base: String) -> Bool {
         let effectiveBase = resolver.base(for: schema, in: base)
         var evaluated = Evaluated()
         // The dynamic scope starts with the root resource's base (outermost).
@@ -62,7 +90,10 @@ public struct Validator: Sendable {
     /// on the current evaluation path, outermost first; its last element is
     /// `base` (the resource containing `schema`). It is used by `$dynamicRef`.
     private func validate(_ instance: JSONValue, schema: JSONValue, base: String, refBase: String, depth: Int, evaluated: inout Evaluated, dynamicScope: [String], validationEnabled: Bool) -> Bool {
-        if depth > 256 { return false }
+        if depth > limits.maxDepth {
+            box?.record(.depthExceeded(limit: limits.maxDepth))
+            return false
+        }
         let nextDepth = depth + 1
 
         switch schema {
@@ -236,7 +267,7 @@ public struct Validator: Sendable {
             if let properties = schema["properties"], case .object(let props) = properties {
                 for (key, propSchema) in props {
                     if let value = instance[key] {
-                        evaluated.properties.insert(key)
+                        evaluated.properties.insert(ScalarKey(key))
                         let childBase = resolver.base(for: propSchema, in: base)
                         let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
                         var childEval = Evaluated()
@@ -246,11 +277,11 @@ public struct Validator: Sendable {
             }
             if let patternProperties = schema["patternProperties"], case .object(let pprops) = patternProperties {
                 for (pattern, propSchema) in pprops {
-                    guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+                    guard let regex = limits.compile(pattern, box: box) else { return false }
                     for key in instance.keys {
                         if matches(regex, key) {
                             if let value = instance[key] {
-                                evaluated.properties.insert(key)
+                                evaluated.properties.insert(ScalarKey(key))
                                 let childBase = resolver.base(for: propSchema, in: base)
                                 let childScope = childBase == base ? dynamicScope : dynamicScope + [childBase]
                                 var childEval = Evaluated()
@@ -262,12 +293,12 @@ public struct Validator: Sendable {
             }
             if let additionalProperties = schema["additionalProperties"] {
                 let matched = objectKeysMatched(instance, schema: schema, base: base)
-                for key in instance.keys where !matched.contains(key) {
+                for key in instance.keys where !matched.contains(ScalarKey(key)) {
                     if let value = instance[key] {
                         // `additionalProperties` evaluates the key it applies
                         // to (whether boolean or schema form), so it is not
                         // "unevaluated".
-                        evaluated.properties.insert(key)
+                        evaluated.properties.insert(ScalarKey(key))
                         switch additionalProperties {
                         case .bool(let b):
                             if !b { return false }
@@ -337,9 +368,9 @@ public struct Validator: Sendable {
             // keys it validates are themselves marked evaluated, so a nested
             // `unevaluatedProperties` can cover them for an outer one.
             if let unevaluatedProperties = schema["unevaluatedProperties"] {
-                for key in instance.keys where !evaluated.properties.contains(key) {
+                for key in instance.keys where !evaluated.properties.contains(ScalarKey(key)) {
                     if let value = instance[key] {
-                        evaluated.properties.insert(key)
+                        evaluated.properties.insert(ScalarKey(key))
                         switch unevaluatedProperties {
                         case .bool(let b):
                             if !b { return false }
@@ -510,10 +541,10 @@ public struct Validator: Sendable {
             }
             if validationEnabled {
                 if let minItems = schema["minItems"], case .number(let n) = minItems {
-                    if elements.count < Int(n.double) { return false }
+                    if elements.count < n.clampedInt { return false }
                 }
                 if let maxItems = schema["maxItems"], case .number(let n) = maxItems {
-                    if elements.count > Int(n.double) { return false }
+                    if elements.count > n.clampedInt { return false }
                 }
                 if let uniqueItems = schema["uniqueItems"], case .bool(let b) = uniqueItems, b {
                     if !elementsAreUnique(elements) { return false }
@@ -564,16 +595,16 @@ public struct Validator: Sendable {
     }
 
     /// The set of object keys matched by `properties` or `patternProperties`.
-    private func objectKeysMatched(_ instance: JSONValue, schema: JSONValue, base: String) -> Set<String> {
-        var matched = Set<String>()
+    private func objectKeysMatched(_ instance: JSONValue, schema: JSONValue, base: String) -> Set<ScalarKey> {
+        var matched = Set<ScalarKey>()
         if let properties = schema["properties"], case .object(let props) = properties {
-            for (key, _) in props { matched.insert(key) }
+            for (key, _) in props { matched.insert(ScalarKey(key)) }
         }
         if let patternProperties = schema["patternProperties"], case .object(let pprops) = patternProperties {
             for (pattern, _) in pprops {
-                guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+                guard let regex = limits.compile(pattern, box: box) else { continue }
                 for key in instance.keys where matches(regex, key) {
-                    matched.insert(key)
+                    matched.insert(ScalarKey(key))
                 }
             }
         }
@@ -600,43 +631,46 @@ public struct Validator: Sendable {
             }
         }
         if let maxProperties = schema["maxProperties"], case .number(let n) = maxProperties {
-            if case .object(let entries) = instance, entries.count > Int(n.double) { return false }
+            if case .object(let entries) = instance, entries.count > n.clampedInt { return false }
         }
         if let minProperties = schema["minProperties"], case .number(let n) = minProperties {
-            if case .object(let entries) = instance, entries.count < Int(n.double) { return false }
+            if case .object(let entries) = instance, entries.count < n.clampedInt { return false }
         }
         if let maxLength = schema["maxLength"], case .number(let n) = maxLength {
-            if case .string(let s) = instance, s.count > Int(n.double) { return false }
+            if case .string(let s) = instance, s.unicodeScalars.count > n.clampedInt { return false }
         }
         if let minLength = schema["minLength"], case .number(let n) = minLength {
-            if case .string(let s) = instance, s.count < Int(n.double) { return false }
+            if case .string(let s) = instance, s.unicodeScalars.count < n.clampedInt { return false }
         }
         if let pattern = schema["pattern"], case .string(let p) = pattern {
             if case .string(let s) = instance {
-                guard let regex = try? NSRegularExpression(pattern: p) else { return false }
+                guard let regex = limits.compile(p, box: box) else { return false }
                 if !matches(regex, s) { return false }
             }
         }
         if case .number(let num) = instance {
             if let maximum = schema["maximum"], case .number(let m) = maximum {
-                if num.double > m.double { return false }
+                if num.compared(to: m) > 0 { return false }
             }
             if let minimum = schema["minimum"], case .number(let m) = minimum {
-                if num.double < m.double { return false }
+                if num.compared(to: m) < 0 { return false }
             }
             if let exclusiveMaximum = schema["exclusiveMaximum"] {
-                if case .number(let m) = exclusiveMaximum, num.double >= m.double { return false }
+                if case .number(let m) = exclusiveMaximum, num.compared(to: m) >= 0 { return false }
             }
             if let exclusiveMinimum = schema["exclusiveMinimum"] {
-                if case .number(let m) = exclusiveMinimum, num.double <= m.double { return false }
+                if case .number(let m) = exclusiveMinimum, num.compared(to: m) <= 0 { return false }
             }
             if let multipleOf = schema["multipleOf"], case .number(let m) = multipleOf {
-                if m.double != 0 {
+                if m.double != 0, let exact = num.isExactMultiple(of: m) {
+                    if !exact { return false }
+                } else if m.double != 0 {
                     let quotient = num.double / m.double
                     // Overflow to infinity means the true quotient is not
                     // representable; the spec's test expects invalid.
                     if !quotient.isFinite { return false }
-                    if (quotient - quotient.rounded()).magnitude > 1e-9 { return false }
+                    // Only reached for operands too large for the exact check.
+                    if (quotient - quotient.rounded()).magnitude > 1e-9 * max(1, quotient.magnitude) { return false }
                 }
             }
         }
@@ -674,17 +708,14 @@ public struct Validator: Sendable {
 
     /// Whether any element of `elements` is equal to another.
     private func elementsAreUnique(_ elements: [JSONValue]) -> Bool {
-        var seen: [JSONValue] = []
-        for e in elements {
-            if seen.contains(e) { return false }
-            seen.append(e)
-        }
+        var seen = Set<JSONValue>()
+        seen.reserveCapacity(elements.count)
+        for e in elements where !seen.insert(e).inserted { return false }
         return true
     }
 
     /// Whether `regex` matches anywhere in `string`.
     private func matches(_ regex: NSRegularExpression, _ string: String) -> Bool {
-        let range = NSRange(string.startIndex..., in: string)
-        return regex.firstMatch(in: string, options: [], range: range) != nil
+        limits.match(regex, string, box: box) ?? false
     }
 }
