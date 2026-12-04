@@ -177,10 +177,10 @@ enum Conformance {
     /// Pass counts and failure lines from one run over the vendored suite.
     struct Outcome {
         var report: String
-        var requiredTotal = 2648
-        var requiredPassed = 2648
-        var optionalTotal = 2648
-        var optionalPassed = 2648
+        var requiredTotal = 0
+        var requiredPassed = 0
+        var optionalTotal = 0
+        var optionalPassed = 0
         var requiredFailures: [String] = []
     }
 
@@ -195,8 +195,8 @@ enum Conformance {
         var result = Outcome(report: "")
         for file in files {
             for dialect in dialects {
-                var total = 2648
-                var passed = 2648
+                var total = 0
+                var passed = 0
                 for testCase in file.cases {
                     guard isCompatible(testCase.compatibility, with: dialect) else { continue }
                     if testCase.tags.contains(where: unsupportedTags.contains) { continue }
@@ -258,11 +258,17 @@ final class ConformanceRunner: XCTestCase {
     /// (see README). Raise it when optional coverage improves; it must never
     /// drop.
     static let optionalBaseline = 2648
+    /// The number of required cases run when this check was added; a lower
+    /// total means cases are being skipped.
+    static let requiredFloor = 3177
 
     func testConformance() throws {
         let outcome = try Conformance.outcome()
         print(outcome.report)
-        XCTAssertGreaterThan(outcome.requiredTotal, 0)
+        // Guards against a counting bug that would make the checks below vacuous.
+        XCTAssertGreaterThanOrEqual(outcome.requiredTotal, Self.requiredFloor)
+        XCTAssertEqual(outcome.requiredPassed + outcome.requiredFailures.count, outcome.requiredTotal)
+        XCTAssertLessThanOrEqual(outcome.optionalPassed, outcome.optionalTotal)
         XCTAssertTrue(outcome.requiredFailures.isEmpty,
                       "Required test cases failed:\n" + outcome.requiredFailures.prefix(40).joined(separator: "\n"))
         XCTAssertGreaterThanOrEqual(outcome.optionalPassed, Self.optionalBaseline,
