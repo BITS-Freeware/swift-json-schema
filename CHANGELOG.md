@@ -18,6 +18,9 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   hang validation.
   An unusable pattern now fails validation for both keywords (previously
   `patternProperties` skipped it).
+- An object with a repeated key keeps the last value for lookups, equality and
+  hashing (equality was not reflexive for such objects, so `uniqueItems` and
+  `enum` could miss them).
 - `minLength` / `maxLength` count code points, not grapheme clusters.
 - `uniqueItems` is linear (hashing) instead of quadratic.
 - Exceeding the validation depth limit is reported by the new

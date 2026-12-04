@@ -49,8 +49,9 @@ public enum JSONValue: Sendable {
     /// The value for `key` in an object, or nil.
     public subscript(key: String) -> JSONValue? {
         guard case .object(let entries) = self else { return nil }
-        // Keys match by exact code points, not canonical equivalence.
-        for entry in entries where entry.0.utf8.elementsEqual(key.utf8) {
+        // Keys match by exact code points, not canonical equivalence. When a
+        // key is repeated the last one wins, as in most JSON parsers.
+        for entry in entries.reversed() where entry.0.utf8.elementsEqual(key.utf8) {
             return entry.1
         }
         return nil
@@ -83,15 +84,13 @@ extension JSONValue: Equatable {
             return true
         case (.object(let a), .object(let b)):
             // JSON object equality is by key/value pairs, independent of
-            // property order.
-            guard a.count == b.count else { return false }
-            // Keys compare by exact code points; index `b` so large objects
-            // do not cost O(n^2).
-            var index: [ScalarKey: JSONValue] = [:]
-            index.reserveCapacity(b.count)
-            for (key, value) in b where index[ScalarKey(key)] == nil { index[ScalarKey(key)] = value }
-            for (key, value) in a {
-                guard let other = index[ScalarKey(key)] else { return false }
+            // property order. Keys compare by exact code points; a repeated
+            // key counts once, with its last value, so `==` stays reflexive.
+            let left = lastWins(a)
+            let right = lastWins(b)
+            guard left.count == right.count else { return false }
+            for (key, value) in left {
+                guard let other = right[key] else { return false }
                 if value != other { return false }
             }
             return true
@@ -99,6 +98,15 @@ extension JSONValue: Equatable {
             return false
         }
     }
+}
+
+/// The entries of an object keyed by exact code points; the last of a
+/// repeated key wins.
+private func lastWins(_ entries: [(String, JSONValue)]) -> [ScalarKey: JSONValue] {
+    var index: [ScalarKey: JSONValue] = [:]
+    index.reserveCapacity(entries.count)
+    for (key, value) in entries { index[ScalarKey(key)] = value }
+    return index
 }
 
 extension JSONValue: Hashable {
@@ -116,11 +124,12 @@ extension JSONValue: Hashable {
             for e in a { hasher.combine(e) }
         case .object(let entries):
             hasher.combine(5)
-            hasher.combine(entries.count)
+            let distinct = lastWins(entries)
+            hasher.combine(distinct.count)
             var sum = 0
-            for (k, v) in entries {
+            for (k, v) in distinct {
                 var h = Hasher()
-                h.combine(ScalarKey(k))
+                h.combine(k)
                 h.combine(v)
                 sum = sum &+ h.finalize()
             }
