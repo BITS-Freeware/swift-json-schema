@@ -42,6 +42,11 @@ catastrophic backtracking such as `(a+)+` or `(a|aa)+` ends in an error
 instead of a hang; once one match times out, the rest of that call skips
 regular expressions). Compiled expressions are cached.
 
+The limits are sized for release builds, which run the defaults on a 512 KB
+thread stack. Debug builds use far larger frames (about 1.5 MB for parser depth
+512, 2 to 4 MB for validation depth 256), so on a small secondary-thread stack
+in debug, lower `maxDepth`.
+
 Three output modes are available: flag (`validate -> Bool`), basic
 (`validateBasic -> [ValidationError]`) and detailed
 (`validateDetailed -> ValidationResult`). See `docs/API.md`.
