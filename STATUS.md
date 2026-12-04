@@ -7,10 +7,16 @@
 
 ## Needs the Maintainer
 
-- Nothing.
+- Decide on renaming the public `JSONValue`, `JSONParser`, `JSONSerializer`, `JSONParseError` and `JSONNumber` (they clash with swift-json-pointer-patch), and on sharing one JSON package across the libraries (breaking).
+- Decide on Swift 6 language mode (not enabled).
+- `JSONValue.object` is an array of pairs (O(n) lookup); a change would be breaking.
+- `pattern` uses ICU, not ECMA-262 (14 optional cases differ); a hand-written ECMA engine is a larger project.
+- `Validator.swift`, `DetailedValidation.swift`, `Formats.swift` and `SchemaResolver.swift` are over 400 lines; splitting them is left for a dedicated refactor.
+- `DetailedValidator` does not implement `minItems`/`maxItems`/`uniqueItems`.
 
 ## Log
 
+- 2026-12-04: audit fixes (limits, ReDoS guard, exact numbers, code-point lengths, hostile-input tests, conformance test now asserts; README states the true result).
 - 2026-12-02: moved to BITS-Freeware/swift-json-schema.
 
 - 2026-11-30: repository set up with README, AGENTS, ROADMAP and STATUS.
