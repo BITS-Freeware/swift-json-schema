@@ -12,7 +12,10 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The parser has a nesting limit (`JSONParser(maxDepth:)`, default 512) and
   throws instead of overflowing the stack.
 - `pattern` / `patternProperties`: expressions are cached, length and input
-  size are limited, and nested unbounded repeats such as `(a+)+` are rejected.
+  size are limited, and a match that runs longer than
+  `ValidationLimits.maxRegexSeconds` (default 0.5) is abandoned and reported
+  as `ValidationLimitError.regexTimedOut`, so catastrophic backtracking cannot
+  hang validation.
   An unusable pattern now fails validation for both keywords (previously
   `patternProperties` skipped it).
 - `minLength` / `maxLength` count code points, not grapheme clusters.

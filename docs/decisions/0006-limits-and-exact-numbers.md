@@ -10,12 +10,15 @@ canonical-equivalence key comparison, dropped lone surrogates).
 ## Decision
 - `JSONParser(maxDepth:)` (default 512) throws `JSONParseError`; lone
   surrogate escapes throw.
-- `ValidationLimits` (depth 256, pattern length 1,000, regex input 10,000).
+- `ValidationLimits` (depth 256, pattern length 1,000, regex input 10,000,
+  regex time 0.5 s).
   `Validator.validate` stays `Bool` (false when a limit is hit) and the new
   `validateChecked` throws `ValidationLimitError`. The detailed validator
   reports limit failures as validation errors.
-- Regular expressions are compiled once (process-wide cache) and rejected when
-  a repeated group contains an unbounded repeat. An unusable `pattern` or
+- Regular expressions are compiled once (process-wide cache) and every match
+  runs with a deadline (the engine's progress callback), because a syntactic
+  check for nested repeats missed `(a|aa)+` and `(a+){20}` and rejected safe
+  patterns such as `^([a-z]+\.)+[a-z]+$`. An unusable `pattern` or
   `patternProperties` entry fails validation consistently.
 - `JSONNumber` equality, hashing and ordering are exact on the decimal text;
   `multipleOf` is exact when the divisor has at most 18 digits, otherwise it

@@ -71,26 +71,67 @@ final class HostileInputTests: XCTestCase {
 
     // MARK: Regular expressions
 
-    func testNestedQuantifierPatternIsRejectedQuickly() throws {
-        let instance = "\"" + String(repeating: "a", count: 40) + "!\""
+    /// Patterns that backtrack catastrophically, with a string that makes them.
+    private static let slowPatterns: [(pattern: String, input: String)] = [
+        ("^(a+)+$", String(repeating: "a", count: 40) + "!"),
+        ("^(a|aa)+$", String(repeating: "a", count: 60) + "!"),
+        ("^(a|a)*$", String(repeating: "a", count: 60) + "!"),
+        ("^(a+){20}$", String(repeating: "a", count: 200) + "!"),
+    ]
+
+    func testCatastrophicPatternsTimeOutInsteadOfHanging() throws {
+        let limits = ValidationLimits(maxRegexSeconds: 0.05)
         let start = Date()
-        XCTAssertFalse(try valid(#"{"pattern":"^(a+)+$"}"#, instance))
-        let (v, schema) = try validator(#"{"pattern":"^(a+)+$"}"#)
-        XCTAssertThrowsError(try v.validateChecked(try JSONValue.parse(instance), schema: schema, base: SchemaResolver.defaultBase)) { error in
-            XCTAssertEqual(error as? ValidationLimitError, .unusablePattern("^(a+)+$"))
+        for (pattern, input) in Self.slowPatterns {
+            let schemaText = "{\"pattern\":\"" + pattern.replacingOccurrences(of: "\\", with: "\\\\") + "\"}"
+            let (v, schema) = try validator(schemaText, limits: limits)
+            let instance = JSONValue.string(input)
+            XCTAssertFalse(v.validate(instance, schema: schema, base: SchemaResolver.defaultBase), pattern)
+            XCTAssertThrowsError(try v.validateChecked(instance, schema: schema, base: SchemaResolver.defaultBase), pattern) { error in
+                XCTAssertEqual(error as? ValidationLimitError, .regexTimedOut(seconds: 0.05))
+            }
+            let detailed = v.validateDetailed(instance, schema: schema, base: SchemaResolver.defaultBase)
+            XCTAssertFalse(detailed.valid, pattern)
+            XCTAssertTrue(detailed.allErrors.contains { $0.keyword == "pattern" }, pattern)
         }
-        XCTAssertFalse(try valid(#"{"patternProperties":{"^(a*)*$":true}}"#, "{\"" + String(repeating: "a", count: 40) + "!\":1}"))
+        // patternProperties goes through the same guard.
+        let (pv, ps) = try validator(#"{"patternProperties":{"^(a+)+$":true}}"#, limits: limits)
+        let object = JSONValue.object([(String(repeating: "a", count: 40) + "!", .null)])
+        XCTAssertThrowsError(try pv.validateChecked(object, schema: ps, base: SchemaResolver.defaultBase))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 20)
+    }
+
+    func testOneTimeoutStopsFurtherRegexWorkInTheSameCall() throws {
+        let limits = ValidationLimits(maxRegexSeconds: 0.05)
+        let (v, schema) = try validator(##"{"items":{"pattern":"^(a+)+$"}}"##, limits: limits)
+        let bad = JSONValue.string(String(repeating: "a", count: 40) + "!")
+        let start = Date()
+        XCTAssertFalse(v.validate(.array(Array(repeating: bad, count: 200)), schema: schema, base: SchemaResolver.defaultBase))
+        XCTAssertFalse(v.validateBasic(.array(Array(repeating: bad, count: 200)), schema: schema, base: SchemaResolver.defaultBase).isEmpty)
         XCTAssertLessThan(Date().timeIntervalSince(start), 5)
     }
 
-    func testRiskyPatternDetection() {
-        XCTAssertTrue(RegexCache.isRisky("(a+)+"))
-        XCTAssertTrue(RegexCache.isRisky("((a*)b)*"))
-        XCTAssertTrue(RegexCache.isRisky("(\\d{1,})+"))
-        XCTAssertFalse(RegexCache.isRisky("^[a-z]+$"))
-        XCTAssertFalse(RegexCache.isRisky("^(foo|bar)+$"))
-        XCTAssertFalse(RegexCache.isRisky("^(\\+1)+x$"))
-        XCTAssertFalse(RegexCache.isRisky("^([+*]a)+$"))
+    func testSafePatternsWithRepeatedGroupsStillWork() throws {
+        XCTAssertTrue(try valid(#"{"pattern":"^([a-z]+\\.)+[a-z]+$"}"#, "\"www.example.com\""))
+        XCTAssertFalse(try valid(#"{"pattern":"^([a-z]+\\.)+[a-z]+$"}"#, "\"www..com\""))
+        XCTAssertTrue(try valid(#"{"pattern":"^(foo|bar)+$"}"#, "\"foobarfoo\""))
+        XCTAssertTrue(try valid(#"{"pattern":"^(\\d{1,3}\\.){3}\\d{1,3}$"}"#, "\"10.0.0.255\""))
+    }
+
+    func testCanonicallyEquivalentPatternsAreCachedSeparately() throws {
+        let precomposed = RegexCache.shared.regex(for: "^\u{E9}$", maxLength: 100)
+        let decomposed = RegexCache.shared.regex(for: "^e\u{301}$", maxLength: 100)
+        XCTAssertNotNil(precomposed)
+        XCTAssertFalse(precomposed === decomposed)
+    }
+
+    func testRegexCacheIsSafeUnderConcurrentUse() {
+        DispatchQueue.concurrentPerform(iterations: 64) { n in
+            for k in 0..<50 {
+                let pattern = "^concurrent-\((n * 7 + k) % 600)-[a-z]+$"
+                XCTAssertNotNil(RegexCache.shared.regex(for: pattern, maxLength: 100))
+            }
+        }
     }
 
     func testInvalidPatternsAreTreatedTheSameWay() throws {

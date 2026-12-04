@@ -11,11 +11,16 @@ public struct ValidationLimits: Sendable, Equatable {
     /// The longest string (UTF-16 code units) a regular expression is run
     /// against. Default 10,000.
     public var maxRegexInputLength: Int
+    /// The longest one regular expression match may run, in seconds. A match
+    /// that takes longer is abandoned (catastrophic backtracking) and reported
+    /// as `ValidationLimitError.regexTimedOut`. Default 0.5.
+    public var maxRegexSeconds: Double
 
-    public init(maxDepth: Int = 256, maxPatternLength: Int = 1_000, maxRegexInputLength: Int = 10_000) {
+    public init(maxDepth: Int = 256, maxPatternLength: Int = 1_000, maxRegexInputLength: Int = 10_000, maxRegexSeconds: Double = 0.5) {
         self.maxDepth = maxDepth
         self.maxPatternLength = maxPatternLength
         self.maxRegexInputLength = maxRegexInputLength
+        self.maxRegexSeconds = maxRegexSeconds
     }
 }
 
@@ -23,9 +28,11 @@ public struct ValidationLimits: Sendable, Equatable {
 public enum ValidationLimitError: Error, Equatable, CustomStringConvertible, Sendable {
     /// Schema evaluation went deeper than `ValidationLimits.maxDepth`.
     case depthExceeded(limit: Int)
-    /// A `pattern` / `patternProperties` expression is invalid, too long, or
-    /// has nested unbounded quantifiers (a catastrophic-backtracking risk).
+    /// A `pattern` / `patternProperties` expression is invalid or too long.
     case unusablePattern(String)
+    /// A regular expression match ran longer than
+    /// `ValidationLimits.maxRegexSeconds` (catastrophic backtracking).
+    case regexTimedOut(seconds: Double)
     /// A string was longer than `ValidationLimits.maxRegexInputLength`.
     case regexInputTooLong(limit: Int)
 
@@ -33,6 +40,7 @@ public enum ValidationLimitError: Error, Equatable, CustomStringConvertible, Sen
         switch self {
         case .depthExceeded(let limit): return "schema nesting deeper than \(limit)"
         case .unusablePattern(let p): return "unusable regular expression: \(p)"
+        case .regexTimedOut(let seconds): return "regular expression match took longer than \(seconds) seconds"
         case .regexInputTooLong(let limit): return "string longer than \(limit) is too long for a regular expression"
         }
     }
@@ -60,93 +68,59 @@ struct ScalarKey: Hashable, Sendable {
 final class RegexCache: @unchecked Sendable {
     static let shared = RegexCache()
     private let lock = NSLock()
-    private var entries: [String: NSRegularExpression?] = [:]
+    // Keyed by exact scalars: canonically equivalent patterns can differ to ICU.
+    private var entries: [ScalarKey: NSRegularExpression?] = [:]
     private static let capacity = 512
 
     /// The compiled expression for `pattern`, or nil when it is invalid or
-    /// risky (see `isRisky`).
+    /// longer than `maxLength`.
     func regex(for pattern: String, maxLength: Int) -> NSRegularExpression? {
         if pattern.utf16.count > maxLength { return nil }
         lock.lock()
-        if let hit = entries[pattern] {
+        if let hit = entries[ScalarKey(pattern)] {
             lock.unlock()
             return hit
         }
         lock.unlock()
-        let compiled = Self.isRisky(pattern) ? nil : try? NSRegularExpression(pattern: pattern)
+        let compiled = try? NSRegularExpression(pattern: pattern)
         lock.lock()
         if entries.count >= Self.capacity { entries.removeAll() }
-        entries[pattern] = compiled
+        entries[ScalarKey(pattern)] = compiled
         lock.unlock()
         return compiled
-    }
-
-    /// Whether the pattern repeats a group that itself contains an unbounded
-    /// repeat, such as `(a+)+` or `(\d*)*`. ICU backtracks exponentially on
-    /// these. Alternation with overlapping branches inside a repeated group
-    /// (`(a|aa)+`) is not detected; `maxRegexInputLength` bounds that.
-    static func isRisky(_ pattern: String) -> Bool {
-        let chars = Array(pattern.unicodeScalars)
-        var stack: [Bool] = []   // per open group: contains an unbounded repeat
-        var i = 0
-        var inClass = false
-        while i < chars.count {
-            let c = chars[i]
-            if c == "\\" { i += 2; continue }
-            if inClass {
-                if c == "]" { inClass = false }
-                i += 1
-                continue
-            }
-            switch c {
-            case "[": inClass = true
-            case "(": stack.append(false)
-            case ")":
-                let hadRepeat = stack.popLast() ?? false
-                if hadRepeat, i + 1 < chars.count, isRepeat(chars, i + 1) { return true }
-                if hadRepeat, !stack.isEmpty { stack[stack.count - 1] = true }
-            case "*", "+":
-                if !stack.isEmpty { stack[stack.count - 1] = true }
-            case "{":
-                if isUnboundedBrace(chars, i), !stack.isEmpty { stack[stack.count - 1] = true }
-            default: break
-            }
-            i += 1
-        }
-        return false
-    }
-
-    private static func isRepeat(_ chars: [Unicode.Scalar], _ i: Int) -> Bool {
-        switch chars[i] {
-        case "*", "+": return true
-        case "{": return isUnboundedBrace(chars, i)
-        default: return false
-        }
-    }
-
-    /// `{n,}` or `{n,m}` with a large `m`: treated as unbounded.
-    private static func isUnboundedBrace(_ chars: [Unicode.Scalar], _ i: Int) -> Bool {
-        var j = i + 1
-        var sawComma = false
-        while j < chars.count, chars[j] != "}" {
-            if chars[j] == "," { sawComma = true }
-            else if !("0"..."9").contains(chars[j]) { return false }
-            j += 1
-        }
-        return j < chars.count && sawComma
     }
 }
 
 extension ValidationLimits {
     /// Whether `regex` matches `string`, or nil (recording a failure in `box`)
-    /// when the string is too long to run safely.
+    /// when the string is too long, or the match runs past `maxRegexSeconds`.
+    /// Once a match has timed out in `box`, later matches are skipped, so one
+    /// validation call spends at most about one timeout on regular expressions.
     func match(_ regex: NSRegularExpression, _ string: String, box: LimitBox?) -> Bool? {
         guard string.utf16.count <= maxRegexInputLength else {
             box?.record(.regexInputTooLong(limit: maxRegexInputLength))
             return nil
         }
-        let range = NSRange(string.startIndex..., in: string)
-        return regex.firstMatch(in: string, options: [], range: range) != nil
+        if let failure = box?.failure, case .regexTimedOut = failure { return nil }
+        let deadline = Date().addingTimeInterval(maxRegexSeconds)
+        var found = false
+        var timedOut = false
+        // `reportProgress` makes the engine call back while it backtracks, so
+        // the match can be abandoned.
+        regex.enumerateMatches(in: string, options: [.reportProgress], range: NSRange(string.startIndex..., in: string)) { result, _, stop in
+            if result != nil {
+                found = true
+                stop.pointee = true
+            } else if Date() >= deadline {
+                timedOut = true
+                stop.pointee = true
+            }
+        }
+        if timedOut && !found {
+            box?.record(.regexTimedOut(seconds: maxRegexSeconds))
+            return nil
+        }
+        return found
     }
 
     /// The cached expression for `pattern`, recording a failure when unusable.

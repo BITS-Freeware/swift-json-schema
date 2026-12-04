@@ -36,11 +36,11 @@ stops it (see below); `validateChecked` throws `ValidationLimitError` instead.
 
 Schemas and instances may be hostile. `JSONParser(maxDepth:)` (default 512)
 throws on deeper nesting. `ValidationLimits` bounds schema depth (256),
-`pattern` length (1,000) and the string length a regular expression runs on
-(10,000); patterns that repeat a group containing an unbounded repeat, such as
-`(a+)+`, are rejected as catastrophic-backtracking risks, and compiled
-expressions are cached. Alternation with overlapping branches inside a repeated
-group is not detected, so keep `maxRegexInputLength` low for untrusted schemas.
+`pattern` length (1,000), the string length a regular expression runs on
+(10,000) and the time one regular expression match may take (0.5 s, so
+catastrophic backtracking such as `(a+)+` or `(a|aa)+` ends in an error
+instead of a hang; once one match times out, the rest of that call skips
+regular expressions). Compiled expressions are cached.
 
 Three output modes are available: flag (`validate -> Bool`), basic
 (`validateBasic -> [ValidationError]`) and detailed

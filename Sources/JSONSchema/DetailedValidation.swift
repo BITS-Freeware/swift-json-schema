@@ -78,6 +78,8 @@ public struct DetailedValidator: Sendable {
     private let dialect: SchemaDialect
     private let validateFormats: Bool
     private let limits: ValidationLimits
+    /// Collects a regular-expression timeout for the call in progress.
+    private var box: LimitBox?
 
     public init(resolver: SchemaResolver, dialect: SchemaDialect, validateFormats: Bool = false, limits: ValidationLimits = ValidationLimits()) {
         self.resolver = resolver
@@ -88,12 +90,18 @@ public struct DetailedValidator: Sendable {
 
     /// Detailed output: a tree mirroring the schema applicators.
     public func validateDetailed(_ instance: JSONValue, schema: JSONValue, base: String) -> ValidationResult {
-        walk(instance, depth: 0, schema: schema, base: base, instancePath: "")
+        var call = self
+        let box = LimitBox()
+        call.box = box
+        let result = call.walk(instance, depth: 0, schema: schema, base: base, instancePath: "")
+        guard let failure = box.failure else { return result }
+        let error = ValidationError(instancePath: "", keyword: "pattern", message: failure.description)
+        return ValidationResult(valid: false, errors: result.errors + [error], children: result.children)
     }
 
     /// Basic output: a flat list of every error in the instance.
     public func validateBasic(_ instance: JSONValue, schema: JSONValue, base: String) -> [ValidationError] {
-        walk(instance, depth: 0, schema: schema, base: base, instancePath: "").allErrors
+        validateDetailed(instance, schema: schema, base: base).allErrors
     }
 
     // MARK: Walk
@@ -460,7 +468,7 @@ public struct DetailedValidator: Sendable {
             if case .string(let s) = instance {
                 let box = LimitBox()
                 if let regex = limits.compile(p, box: box),
-                   let ok = limits.match(regex, s, box: box), !ok {
+                   let ok = match(regex, s, local: box), !ok {
                     errors.append(ValidationError(instancePath: instancePath, keyword: "pattern", message: "does not match pattern"))
                 }
                 if let failure = box.failure {
@@ -578,7 +586,17 @@ public struct DetailedValidator: Sendable {
     }
 
     private func matches(_ regex: NSRegularExpression, _ string: String) -> Bool {
-        limits.match(regex, string, box: nil) ?? false
+        match(regex, string, local: nil) ?? false
+    }
+
+    /// Runs one match under the limits; once a match has timed out in this
+    /// call, later ones are skipped.
+    private func match(_ regex: NSRegularExpression, _ string: String, local: LimitBox?) -> Bool? {
+        if box?.failure != nil { return nil }
+        let probe = local ?? LimitBox()
+        let result = limits.match(regex, string, box: probe)
+        if let failure = probe.failure, case .regexTimedOut = failure { box?.record(failure) }
+        return result
     }
 }
 
