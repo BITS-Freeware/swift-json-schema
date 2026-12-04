@@ -148,12 +148,15 @@ final class HostileInputTests: XCTestCase {
 
     func testDeepInstanceThroughRefIsAnErrorNotInvalid() throws {
         let (v, schema) = try validator(##"{"items":{"$ref":"#"}}"##)
-        let instance = try JSONValue.parse(String(repeating: "[", count: 300) + String(repeating: "]", count: 300))
+        // 150 nested arrays need about 300 levels of evaluation (items, then
+        // $ref, per array): past the default 256, but shallow enough that a
+        // debug build's validator frames fit the 8 MB main-thread stack.
+        let instance = try JSONValue.parse(String(repeating: "[", count: 150) + String(repeating: "]", count: 150))
         XCTAssertFalse(v.validate(instance, schema: schema, base: SchemaResolver.defaultBase))
         XCTAssertThrowsError(try v.validateChecked(instance, schema: schema, base: SchemaResolver.defaultBase)) { error in
             XCTAssertEqual(error as? ValidationLimitError, .depthExceeded(limit: 256))
         }
-        let roomy = try validator(##"{"items":{"$ref":"#"}}"##, limits: ValidationLimits(maxDepth: 700))
+        let roomy = try validator(##"{"items":{"$ref":"#"}}"##, limits: ValidationLimits(maxDepth: 400))
         XCTAssertTrue(try roomy.0.validateChecked(instance, schema: roomy.1, base: SchemaResolver.defaultBase))
     }
 
