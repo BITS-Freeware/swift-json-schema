@@ -21,3 +21,15 @@ jobs:
           swift-version: '6.0'
       - name: Run checks
         run: scripts/check.sh
+
+  swift-5-10:
+    name: Swift 5.10 floor
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Swift 5.10
+        uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: '5.10'
+      - name: Run checks
+        run: scripts/check.sh
