@@ -142,7 +142,13 @@ final class HostileInputTests: XCTestCase {
             XCTAssertThrowsError(try v.validateChecked(instance, schema: s, base: SchemaResolver.defaultBase)) { error in
                 XCTAssertEqual(error as? ValidationLimitError, .unusablePattern("("))
             }
+            XCTAssertFalse(v.validateDetailed(instance, schema: s, base: SchemaResolver.defaultBase).valid)
+            XCTAssertFalse(v.validateBasic(instance, schema: s, base: SchemaResolver.defaultBase).isEmpty)
         }
+        // An unusable patternProperties pattern fails even when no key could match.
+        let (v, s) = try validator(#"{"patternProperties":{"(":true}}"#)
+        XCTAssertFalse(v.validate(.object([]), schema: s, base: SchemaResolver.defaultBase))
+        XCTAssertFalse(v.validateDetailed(.object([]), schema: s, base: SchemaResolver.defaultBase).valid)
     }
 
     func testOverlongPatternAndInputAreLimited() throws {
