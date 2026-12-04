@@ -1,7 +1,7 @@
 import Foundation
 
 /// Errors thrown while parsing JSON.
-public struct JSONParseError: Error, CustomStringConvertible {
+public struct JSONParseError: Error, CustomStringConvertible, Sendable, Equatable {
     public let message: String
     public let line: Int
     public let column: Int
@@ -18,11 +18,17 @@ public struct JSONParseError: Error, CustomStringConvertible {
 /// structural character (e.g. `"` + U+302E) would otherwise merge into one
 /// grapheme cluster and desynchronize the parser.
 public struct JSONParser: Sendable {
-    public init() {}
+    /// The deepest array/object nesting accepted; deeper input throws a
+    /// `JSONParseError` instead of overflowing the stack.
+    public let maxDepth: Int
+
+    public init(maxDepth: Int = 512) {
+        self.maxDepth = maxDepth
+    }
 
     /// Parses a single JSON value from `text`.
     public func parse(_ text: String) throws -> JSONValue {
-        var scanner = Scanner(text: text)
+        var scanner = Scanner(text: text, maxDepth: maxDepth)
         let value = try scanner.parseValue()
         scanner.skipWhitespace()
         guard scanner.isAtEnd else {
@@ -35,8 +41,11 @@ public struct JSONParser: Sendable {
         let text: String
         let scalars: [Unicode.Scalar]
         var index: Int = 0
+        var depth = 0
+        let maxDepth: Int
 
-        init(text: String) {
+        init(text: String, maxDepth: Int) {
+            self.maxDepth = maxDepth
             self.text = text
             self.scalars = Array(text.unicodeScalars)
         }
@@ -89,8 +98,11 @@ public struct JSONParser: Sendable {
             skipWhitespace()
             guard !isAtEnd else { throw error("unexpected end of input") }
             switch scalars[index] {
-            case "{": return try parseObject()
-            case "[": return try parseArray()
+            case "{", "[":
+                depth += 1
+                defer { depth -= 1 }
+                guard depth <= maxDepth else { throw error("nesting deeper than \(maxDepth) levels") }
+                return scalars[index] == "{" ? try parseObject() : try parseArray()
             case "\"": return .string(try parseString())
             case "t": return try parseLiteral("true") { .bool(true) }
             case "f": return try parseLiteral("false") { .bool(false) }
@@ -197,7 +209,7 @@ public struct JSONParser: Sendable {
                             throw error("invalid unicode escape")
                         }
                         index += 4
-                        // Handle surrogate pairs.
+                        // Handle surrogate pairs; a lone surrogate is an error.
                         if (0xD800...0xDBFF).contains(code) {
                             if index + 6 <= scalars.count
                                 && scalars[index] == "\\"
@@ -215,10 +227,12 @@ public struct JSONParser: Sendable {
                                     }
                                 }
                             }
+                            throw error("unpaired high surrogate in unicode escape")
                         }
-                        if let scalar = Unicode.Scalar(code) {
-                            result.unicodeScalars.append(scalar)
+                        guard let scalar = Unicode.Scalar(code) else {
+                            throw error("unpaired low surrogate in unicode escape")
                         }
+                        result.unicodeScalars.append(scalar)
                         // index already points past the 4 hex digits.
                         continue
                     default:
@@ -281,8 +295,9 @@ public struct JSONParser: Sendable {
 }
 
 public extension JSONValue {
-    /// Parses `text` as a single JSON value.
-    static func parse(_ text: String) throws -> JSONValue {
-        try JSONParser().parse(text)
+    /// Parses `text` as a single JSON value, rejecting nesting deeper than
+    /// `maxDepth`.
+    static func parse(_ text: String, maxDepth: Int = 512) throws -> JSONValue {
+        try JSONParser(maxDepth: maxDepth).parse(text)
     }
 }

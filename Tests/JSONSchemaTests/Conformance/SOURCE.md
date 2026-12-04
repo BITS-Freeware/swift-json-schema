@@ -4,7 +4,7 @@ The files in `tests/` are a verbatim copy of the `validation/tests/`
 directory (including `optional/`) of the [JSON Schema Test Suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite),
 upstream commit `e2a68a15cd490750fd6b95e604e4054d7d978d1f`.
 
-Upstream license: MIT (Copyright (c) 2012 Julian Berman).
+Upstream license: MIT (Copyright (c) 2012 Julian Berman); the notice is in `LICENSE` next to this file.
 
 To update: clone the upstream repository at a new commit, copy
 `validation/tests/*.json` and `validation/tests/optional/*.json` over the
