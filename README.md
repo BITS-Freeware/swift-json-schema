@@ -2,7 +2,7 @@
 
 A JSON Schema validator for Swift (draft 2020-12, plus draft-07 and 2019-09). Works on macOS, iOS and Linux with Swift 5.10 or later.
 
-Conformance: every required test of the vendored official JSON Schema Test Suite passes in all three dialects (3,177 of 3,177). Tests in the `optional/` directory and the top-level `format-*` files (which also hold some annotation-only cases) and are only partly covered: 2,648 of 3,148 pass. The conformance test fails if a required case fails or the optional count drops. Regular expressions use ICU, not ECMA-262, so a few `pattern` edge cases differ.
+Conformance: every required test of the vendored official JSON Schema Test Suite passes in all three dialects (3,177 of 3,177). Tests in the `optional/` directory and the top-level `format-*` files (which also hold some annotation-only cases) count as optional and are only partly covered: 2,648 of 3,148 pass. The conformance test fails if a required case fails or the optional count drops. Regular expressions use ICU, not ECMA-262, so a few `pattern` edge cases differ.
 
 ## Installation
 
