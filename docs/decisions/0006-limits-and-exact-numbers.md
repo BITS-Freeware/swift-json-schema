@@ -10,7 +10,7 @@ canonical-equivalence key comparison, dropped lone surrogates).
 ## Decision
 - `JSONParser(maxDepth:)` (default 512) throws `JSONParseError`; lone
   surrogate escapes throw.
-- `ValidationLimits` (depth 256, pattern length 1,000, regex input 10,000,
+- `ValidationLimits` (depth 256, pattern length 1,000, regex input unlimited by default (opt-in, so long strings with a `pattern` keep validating),
   regex time 0.5 s).
   `Validator.validate` stays `Bool` (false when a limit is hit) and the new
   `validateChecked` throws `ValidationLimitError`. The detailed validator
@@ -31,5 +31,5 @@ canonical-equivalence key comparison, dropped lone surrogates).
 Documents with lone surrogates that used to parse (silently altered) now fail.
 A schema with an invalid `patternProperties` entry now fails instead of
 skipping it. ICU is still not ECMA-262; alternation-based backtracking inside a
-repeated group is bounded only by the input length limit. Public type names
+repeated group is bounded by the per-match time limit. Public type names
 that clash with sibling libraries are unchanged (maintainer decision).

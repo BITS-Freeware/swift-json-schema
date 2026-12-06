@@ -11,8 +11,8 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   crash; they are clamped (`JSONNumber.clampedInt`).
 - The parser has a nesting limit (`JSONParser(maxDepth:)`, default 512) and
   throws instead of overflowing the stack.
-- `pattern` / `patternProperties`: expressions are cached, length and input
-  size are limited, and a match that runs longer than
+- `pattern` / `patternProperties`: expressions are cached, their length is limited (input
+  length can be limited too, off by default), and a match that runs longer than
   `ValidationLimits.maxRegexSeconds` (default 0.5) is abandoned and reported
   as `ValidationLimitError.regexTimedOut`, so catastrophic backtracking cannot
   hang validation.

@@ -9,14 +9,16 @@ public struct ValidationLimits: Sendable, Equatable {
     /// in UTF-16 code units. Default 1,000.
     public var maxPatternLength: Int
     /// The longest string (UTF-16 code units) a regular expression is run
-    /// against. Default 10,000.
+    /// against. Default `Int.max` (no limit), so long strings with a
+    /// `pattern` validate as before; `maxRegexSeconds` still bounds each
+    /// match. Set a limit for untrusted input, such as 10,000.
     public var maxRegexInputLength: Int
     /// The longest one regular expression match may run, in seconds. A match
     /// that takes longer is abandoned (catastrophic backtracking) and reported
     /// as `ValidationLimitError.regexTimedOut`. Default 0.5.
     public var maxRegexSeconds: Double
 
-    public init(maxDepth: Int = 256, maxPatternLength: Int = 1_000, maxRegexInputLength: Int = 10_000, maxRegexSeconds: Double = 0.5) {
+    public init(maxDepth: Int = 256, maxPatternLength: Int = 1_000, maxRegexInputLength: Int = .max, maxRegexSeconds: Double = 0.5) {
         self.maxDepth = maxDepth
         self.maxPatternLength = maxPatternLength
         self.maxRegexInputLength = maxRegexInputLength

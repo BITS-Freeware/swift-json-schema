@@ -2,7 +2,7 @@
 
 A JSON Schema validator for Swift (draft 2020-12, plus draft-07 and 2019-09). Works on macOS, iOS and Linux with Swift 5.10 or later.
 
-Conformance: every required test of the vendored official JSON Schema Test Suite passes in all three dialects (3,177 of 3,177). Optional tests (the `format` assertion files, `ecmascript-regex`, `content` and the like) are only partly covered: 2,648 of 3,148 pass. The conformance test fails if a required case fails or the optional count drops. Regular expressions use ICU, not ECMA-262, so a few `pattern` edge cases differ.
+Conformance: every required test of the vendored official JSON Schema Test Suite passes in all three dialects (3,177 of 3,177). Tests in the `optional/` directory and the top-level `format-*` files (which also hold some annotation-only cases) and are only partly covered: 2,648 of 3,148 pass. The conformance test fails if a required case fails or the optional count drops. Regular expressions use ICU, not ECMA-262, so a few `pattern` edge cases differ.
 
 ## Installation
 
@@ -37,7 +37,7 @@ stops it (see below); `validateChecked` throws `ValidationLimitError` instead.
 Schemas and instances may be hostile. `JSONParser(maxDepth:)` (default 512)
 throws on deeper nesting. `ValidationLimits` bounds schema depth (256),
 `pattern` length (1,000), the string length a regular expression runs on
-(10,000) and the time one regular expression match may take (0.5 s, so
+(no limit by default; set `maxRegexInputLength` for untrusted input) and the time one regular expression match may take (0.5 s, so
 catastrophic backtracking such as `(a+)+` or `(a|aa)+` ends in an error
 instead of a hang; once one match times out, the rest of that call skips
 regular expressions). Compiled expressions are cached.
