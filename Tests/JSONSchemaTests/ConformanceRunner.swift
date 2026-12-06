@@ -17,6 +17,11 @@ struct ConformanceFile {
     let name: String
     let optional: Bool
     let cases: [ConformanceCase]
+
+    /// Whether a failure in this file is a conformance failure. The `optional/`
+    /// directory and the top-level `format-*` files (whose assertion cases
+    /// test optional format validation) are not required.
+    var isRequired: Bool { !optional && !name.hasPrefix("format-") }
 }
 
 /// A dialect to run the suite against.
@@ -169,12 +174,25 @@ enum Conformance {
     }
 
     /// Runs the whole suite and returns a report string.
+    /// Pass counts and failure lines from one run over the vendored suite.
+    struct Outcome {
+        var report: String
+        var requiredTotal = 0
+        var requiredPassed = 0
+        var optionalTotal = 0
+        var optionalPassed = 0
+        var requiredFailures: [String] = []
+    }
+
     static func run() throws -> String {
+        try outcome().report
+    }
+
+    static func outcome() throws -> Outcome {
         let files = try loadFiles()
         var lines: [String] = []
-        lines.append("JSON Schema Test Suite (vendored) — conformance report")
-        var grandTotal = 0
-        var grandPassed = 0
+        lines.append("JSON Schema Test Suite (vendored) - conformance report")
+        var result = Outcome(report: "")
         for file in files {
             for dialect in dialects {
                 var total = 0
@@ -194,21 +212,32 @@ enum Conformance {
                     for test in testCase.tests {
                         total += 1
                         let actual = validator.validate(test.data, schema: testCase.schema, base: SchemaResolver.defaultBase)
-                        if actual == test.valid { passed += 1 }
+                        if actual == test.valid {
+                            passed += 1
+                        } else if file.isRequired {
+                            result.requiredFailures.append("\(file.name) [\(dialect.name)] \(testCase.description) / \(test.description): expected \(test.valid), got \(actual)")
+                        }
                     }
                 }
-                if total > 0 {
-                    grandTotal += total
-                    grandPassed += passed
-                    let mark = file.optional ? " (optional)" : ""
-                    let label = file.name.padding(toLength: 40, withPad: " ", startingAt: 0)
-                    lines.append("\(label) \(dialect.name): \(passed)/\(total) passed\(mark)")
+                guard total > 0 else { continue }
+                if file.isRequired {
+                    result.requiredTotal += total
+                    result.requiredPassed += passed
+                } else {
+                    result.optionalTotal += total
+                    result.optionalPassed += passed
                 }
+                let mark = file.isRequired ? "" : " (optional)"
+                let label = file.name.padding(toLength: 40, withPad: " ", startingAt: 0)
+                lines.append("\(label) \(dialect.name): \(passed)/\(total) passed\(mark)")
             }
         }
         lines.append("")
-        lines.append("TOTAL: \(grandPassed)/\(grandTotal) passed")
-        return lines.joined(separator: "\n")
+        lines.append("REQUIRED: \(result.requiredPassed)/\(result.requiredTotal) passed")
+        lines.append("OPTIONAL: \(result.optionalPassed)/\(result.optionalTotal) passed")
+        lines.append("TOTAL: \(result.requiredPassed + result.optionalPassed)/\(result.requiredTotal + result.optionalTotal) passed")
+        result.report = lines.joined(separator: "\n")
+        return result
     }
 }
 
@@ -225,46 +254,24 @@ enum ConformanceError: Error, CustomStringConvertible {
 }
 
 final class ConformanceRunner: XCTestCase {
-    func testConformance() throws {
-        let report = try Conformance.run()
-        print(report)
-        // Strict mode (set by scripts/check.sh once milestones require it):
-        // CONFORMANCE_STRICT="ref.json,allOf.json" makes any failure in the
-        // listed files fail the test.
-        if let strict = ProcessInfo.processInfo.environment["CONFORMANCE_STRICT"],
-           !strict.isEmpty {
-            let required = strict.split(separator: ",").map { String($0.trimmingCharacters(in: .whitespaces)) }
-            let failures = try Conformance.failures(in: required)
-            if !failures.isEmpty {
-                XCTFail("Required files have failures:\n" + failures.joined(separator: "\n"))
-            }
-        }
-    }
-}
+    /// The optional-test pass count measured when this check was added
+    /// (see README). Raise it when optional coverage improves; it must never
+    /// drop.
+    static let optionalBaseline = 2648
+    /// The number of required cases run when this check was added; a lower
+    /// total means cases are being skipped.
+    static let requiredFloor = 3177
 
-extension Conformance {
-    /// Returns one line per failing test in the given files (across all
-    /// dialects). Empty when everything passes.
-    static func failures(in requiredFiles: [String]) throws -> [String] {
-        let files = try loadFiles()
-        var lines: [String] = []
-        for file in files where requiredFiles.contains(file.name) {
-            for dialect in dialects {
-                for testCase in file.cases {
-                    guard isCompatible(testCase.compatibility, with: dialect) else { continue }
-                    if testCase.tags.contains(where: unsupportedTags.contains) { continue }
-                    let assertFormats = testCase.tags.contains("format-assertion")
-                    let resolver = SchemaResolver(root: testCase.schema, external: testCase.externalSchemas, dialect: dialect.schemaDialect)
-                    let validator = Validator(resolver: resolver, dialect: dialect.schemaDialect, validateFormats: assertFormats)
-                    for test in testCase.tests {
-                        let actual = validator.validate(test.data, schema: testCase.schema, base: SchemaResolver.defaultBase)
-                        if actual != test.valid {
-                            lines.append("\(file.name) [\(dialect.name)] \(testCase.description) / \(test.description): expected \(test.valid), got \(actual)")
-                        }
-                    }
-                }
-            }
-        }
-        return lines
+    func testConformance() throws {
+        let outcome = try Conformance.outcome()
+        print(outcome.report)
+        // Guards against a counting bug that would make the checks below vacuous.
+        XCTAssertGreaterThanOrEqual(outcome.requiredTotal, Self.requiredFloor)
+        XCTAssertEqual(outcome.requiredPassed + outcome.requiredFailures.count, outcome.requiredTotal)
+        XCTAssertLessThanOrEqual(outcome.optionalPassed, outcome.optionalTotal)
+        XCTAssertTrue(outcome.requiredFailures.isEmpty,
+                      "Required test cases failed:\n" + outcome.requiredFailures.prefix(40).joined(separator: "\n"))
+        XCTAssertGreaterThanOrEqual(outcome.optionalPassed, Self.optionalBaseline,
+                                    "Optional passes dropped below the baseline of \(Self.optionalBaseline)")
     }
 }

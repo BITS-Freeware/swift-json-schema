@@ -10,6 +10,8 @@ import Foundation
 /// This is a pure lookup structure: it does not validate anything.
 public struct SchemaResolver: Sendable {
     /// The base URI used for the root document when it has no id keyword.
+    /// It is only a lookup key: nothing is ever fetched from it. Pass it as
+    /// `base:` when validating a root schema that has no `$id`.
     public static let defaultBase = "http://localhost:1234/"
 
     /// A schema node with the base URI in effect at that node.
@@ -430,7 +432,7 @@ private func splitURI(_ uri: String) -> (String, String) {
         return (uri, "")
     }
     // Opaque URI (e.g. urn:...) or a bare path: no authority, no path split.
-    if let colon = uri.firstIndex(of: ":") {
+    if uri.contains(":") {
         // Opaque URI with a scheme (urn:, tag:). Treat the whole thing as the
         // base; there is no path to resolve against.
         return (uri, "")

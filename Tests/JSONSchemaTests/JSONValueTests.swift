@@ -90,4 +90,14 @@ final class JSONValueTests: XCTestCase {
         XCTAssertEqual(JSONNumber(5).text, "5")
         XCTAssertEqual(JSONNumber(5.5).text, "5.5")
     }
+
+    func testDuplicateKeysLastOneWinsAndEqualityIsReflexive() throws {
+        let duplicated = try JSONValue.parse(#"{"a":1,"a":2}"#)
+        XCTAssertEqual(duplicated["a"], .number(JSONNumber(2)))
+        XCTAssertEqual(duplicated, duplicated)
+        XCTAssertEqual(duplicated, try JSONValue.parse(#"{"a":2}"#))
+        XCTAssertNotEqual(duplicated, try JSONValue.parse(#"{"a":1}"#))
+        XCTAssertEqual(duplicated.hashValue, try JSONValue.parse(#"{"a":2}"#).hashValue)
+        XCTAssertEqual(Set([duplicated, duplicated]).count, 1)
+    }
 }

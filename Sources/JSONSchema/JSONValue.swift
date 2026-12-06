@@ -49,7 +49,9 @@ public enum JSONValue: Sendable {
     /// The value for `key` in an object, or nil.
     public subscript(key: String) -> JSONValue? {
         guard case .object(let entries) = self else { return nil }
-        for entry in entries where entry.0 == key {
+        // Keys match by exact code points, not canonical equivalence. When a
+        // key is repeated the last one wins, as in most JSON parsers.
+        for entry in entries.reversed() where entry.0.utf8.elementsEqual(key.utf8) {
             return entry.1
         }
         return nil
@@ -75,22 +77,63 @@ extension JSONValue: Equatable {
             // JSON string equality is by exact code points, not by Unicode
             // canonical equivalence (Swift's `==` treats "ä" and "a\u{308}"
             // as equal; JSON does not).
-            return Array(a.unicodeScalars) == Array(b.unicodeScalars)
+            return a.utf8.elementsEqual(b.utf8)
         case (.array(let a), .array(let b)):
             guard a.count == b.count else { return false }
             for i in a.indices where a[i] != b[i] { return false }
             return true
         case (.object(let a), .object(let b)):
             // JSON object equality is by key/value pairs, independent of
-            // property order.
-            guard a.count == b.count else { return false }
-            for (key, value) in a {
-                guard let other = b.first(where: { $0.0 == key }) else { return false }
-                if value != other.1 { return false }
+            // property order. Keys compare by exact code points; a repeated
+            // key counts once, with its last value, so `==` stays reflexive.
+            let left = lastWins(a)
+            let right = lastWins(b)
+            guard left.count == right.count else { return false }
+            for (key, value) in left {
+                guard let other = right[key] else { return false }
+                if value != other { return false }
             }
             return true
         default:
             return false
+        }
+    }
+}
+
+/// The entries of an object keyed by exact code points; the last of a
+/// repeated key wins.
+private func lastWins(_ entries: [(String, JSONValue)]) -> [ScalarKey: JSONValue] {
+    var index: [ScalarKey: JSONValue] = [:]
+    index.reserveCapacity(entries.count)
+    for (key, value) in entries { index[ScalarKey(key)] = value }
+    return index
+}
+
+extension JSONValue: Hashable {
+    /// Consistent with `==`: object hashing ignores key order, numbers hash by
+    /// exact value, strings by code points.
+    public func hash(into hasher: inout Hasher) {
+        switch self {
+        case .null: hasher.combine(0)
+        case .bool(let b): hasher.combine(1); hasher.combine(b)
+        case .number(let n): hasher.combine(2); hasher.combine(n)
+        case .string(let s): hasher.combine(3); hasher.combine(ScalarKey(s))
+        case .array(let a):
+            hasher.combine(4)
+            hasher.combine(a.count)
+            for e in a { hasher.combine(e) }
+        case .object(let entries):
+            hasher.combine(5)
+            let distinct = lastWins(entries)
+            hasher.combine(distinct.count)
+            var sum = 0
+            for (k, v) in distinct {
+                var h = Hasher()
+                h.combine(k)
+                h.combine(v)
+                sum = sum &+ h.finalize()
+            }
+            hasher.combine(sum)
         }
     }
 }
