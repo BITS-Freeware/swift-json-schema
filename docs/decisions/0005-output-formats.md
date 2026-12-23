@@ -1,5 +1,8 @@
 # 0005 — Output formats
 
+The separate walker described here was replaced by the single evaluation of
+[0007](0007-one-evaluation.md). The three entry points are unchanged.
+
 ## Context
 
 M6 requires flag, basic and detailed output formats. The conformance suite has no

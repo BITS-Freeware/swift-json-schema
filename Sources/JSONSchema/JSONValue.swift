@@ -51,7 +51,8 @@ public enum JSONValue: Sendable {
         guard case .object(let entries) = self else { return nil }
         // Keys match by exact code points, not canonical equivalence. When a
         // key is repeated the last one wins, as in most JSON parsers.
-        for entry in entries.reversed() where entry.0.utf8.elementsEqual(key.utf8) {
+        // `==` is quick and never false for equal code points, so it goes first.
+        for entry in entries.reversed() where entry.0 == key && entry.0.utf8.elementsEqual(key.utf8) {
             return entry.1
         }
         return nil

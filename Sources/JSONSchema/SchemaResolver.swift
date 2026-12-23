@@ -29,15 +29,20 @@ public struct SchemaResolver: Sendable {
     /// (base URI) -> the node carrying `$recursiveAnchor: true` at that base.
     /// 2019-09 only; at most one such node per resource.
     private var recursiveAnchors: [String: Node] = [:]
-    /// The dialect, which decides which keyword changes the base URI.
+    /// Base URI -> the dialect of that resource. A document or an embedded
+    /// resource may declare its own with `$schema`.
+    private var dialects: [String: SchemaDialect] = [:]
+    /// The dialect of the root document.
     private let dialect: SchemaDialect
 
     public init(root: JSONValue, external: [String: JSONValue] = [:], dialect: SchemaDialect) {
         self.dialect = dialect
-        register(root: root, initialBase: Self.defaultBase)
+        // The root comes last, so that it wins when an external document has
+        // the same URI. Its dialect is the caller's choice.
         for (uri, schema) in external {
-            register(root: schema, initialBase: uri)
+            register(schema, initialBase: resolveURI(uri, against: Self.defaultBase), dialect: SchemaDialect(of: schema) ?? dialect)
         }
+        register(root, initialBase: Self.defaultBase, dialect: dialect)
     }
 
     /// The base URI in effect at the root of `schema`.
@@ -47,47 +52,42 @@ public struct SchemaResolver: Sendable {
     /// document base; it registers the node as an anchor in the current
     /// document, so the base stays `currentBase`.
     public func base(for schema: JSONValue, in currentBase: String) -> String {
-        for kw in dialect.idKeywords {
-            if let id = schema[kw], case .string(let s) = id {
-                if s.hasPrefix("#") { return currentBase }
-                return resolveURI(s, against: currentBase)
-            }
-        }
-        return currentBase
+        base(for: schema, in: currentBase, dialect: dialects[currentBase] ?? dialect)
     }
 
-    /// The anchor name established by a fragment-only id (e.g. `#foo`), or
-    /// nil if the schema does not carry one.
-    func fragmentAnchor(of schema: JSONValue) -> String? {
-        for kw in dialect.idKeywords {
-            if let id = schema[kw], case .string(let s) = id, s.hasPrefix("#"), s.count > 1 {
-                return String(s.dropFirst())
-            }
+    func base(for schema: JSONValue, in currentBase: String, dialect: SchemaDialect) -> String {
+        guard let id = identifier(of: schema, dialect: dialect), !id.isEmpty, !id.hasPrefix("#") else { return currentBase }
+        return resolveURI(id, against: currentBase)
+    }
+
+    private func identifier(of schema: JSONValue, dialect: SchemaDialect) -> String? {
+        guard case .object = schema else { return nil }
+        for keyword in dialect.idKeywords {
+            if case .string(let id)? = schema[keyword] { return id }
         }
         return nil
+    }
+
+    /// The dialect of the resource with the base URI `base`.
+    func dialect(at base: String) -> SchemaDialect? {
+        dialects[base]
+    }
+
+    /// Splits a reference into the base URI of the resource it points into
+    /// and its fragment, percent-decoded.
+    private func split(_ ref: String, against base: String) -> (docBase: String, fragment: String) {
+        guard let hash = ref.firstIndex(of: "#") else { return (resolveURI(ref, against: base), "") }
+        let document = String(ref[..<hash])
+        let fragment = String(ref[ref.index(after: hash)...])
+        let isEncoded = fragment.utf8.contains(UInt8(ascii: "%"))
+        return (document.isEmpty ? base : resolveURI(document, against: base),
+                isEncoded ? fragment.removingPercentEncoding ?? fragment : fragment)
     }
 
     /// Resolves `ref` against `base` and returns the target schema node.
     /// Returns nil if the reference cannot be resolved.
     public func resolve(_ ref: String, against base: String) -> Node? {
-        // Split the ref into a document part and a fragment at the first "#".
-        let hashIndex = ref.firstIndex(of: "#")
-        let (docPart, fragment): (String, String)
-        if let hi = hashIndex {
-            docPart = String(ref[..<hi])
-            fragment = String(ref[ref.index(after: hi)...])
-        } else {
-            docPart = ref
-            fragment = ""
-        }
-        // The base URI of the referenced document. An empty docPart means the
-        // current document, whose base is `base`.
-        let docBase: String
-        if docPart.isEmpty {
-            docBase = base
-        } else {
-            docBase = resolveURI(docPart, against: base)
-        }
+        let (docBase, fragment) = split(ref, against: base)
         guard let doc = baseToNode[docBase] else { return nil }
         if fragment.isEmpty {
             return doc
@@ -115,21 +115,7 @@ public struct SchemaResolver: Sendable {
     ///   `$anchor`.
     /// - A fragmentless ref resolves the document root like a normal `$ref`.
     public func resolveDynamic(_ ref: String, against base: String, dynamicScope: [String]) -> Node? {
-        let hashIndex = ref.firstIndex(of: "#")
-        let (docPart, fragment): (String, String)
-        if let hi = hashIndex {
-            docPart = String(ref[..<hi])
-            fragment = String(ref[ref.index(after: hi)...])
-        } else {
-            docPart = ref
-            fragment = ""
-        }
-        let docBase: String
-        if docPart.isEmpty {
-            docBase = base
-        } else {
-            docBase = resolveURI(docPart, against: base)
-        }
+        let (docBase, fragment) = split(ref, against: base)
         guard let doc = baseToNode[docBase] else { return nil }
         if fragment.isEmpty {
             return doc
@@ -162,21 +148,7 @@ public struct SchemaResolver: Sendable {
     /// and when it refers to an anchor. Otherwise it behaves like a normal
     /// `$ref`.
     public func resolveRecursive(_ ref: String, against base: String, dynamicScope: [String]) -> Node? {
-        let hashIndex = ref.firstIndex(of: "#")
-        let (docPart, fragment): (String, String)
-        if let hi = hashIndex {
-            docPart = String(ref[..<hi])
-            fragment = String(ref[ref.index(after: hi)...])
-        } else {
-            docPart = ref
-            fragment = ""
-        }
-        let docBase: String
-        if docPart.isEmpty {
-            docBase = base
-        } else {
-            docBase = resolveURI(docPart, against: base)
-        }
+        let (docBase, fragment) = split(ref, against: base)
         guard let doc = baseToNode[docBase] else { return nil }
         // If the target resource carries a $recursiveAnchor, the reference
         // resolves to the nearest $recursiveAnchor in the dynamic scope.
@@ -201,104 +173,99 @@ public struct SchemaResolver: Sendable {
         return anchors[docBase]?[fragment]
     }
 
-    private mutating func register(root: JSONValue, initialBase: String) {
-        let nodeBase = base(for: root, in: initialBase)
-        let node = Node(schema: root, base: nodeBase)
-        baseToNode[nodeBase] = node
-        // Also register the loaded URI so $refs to it resolve to this document.
-        // The node's base is nodeBase (after applying the root's own id), so
-        // nested $refs resolve against the correct base.
-        if nodeBase != initialBase {
-            baseToNode[initialBase] = node
-        }
-        if let anchor = root["$anchor"], case .string(let name) = anchor {
-            anchors[nodeBase, default: [:]][name] = node
-        }
-        if let name = fragmentAnchor(of: root) {
-            anchors[nodeBase, default: [:]][name] = node
-        }
-        if let anchor = root["$dynamicAnchor"], case .string(let name) = anchor {
-            dynamicAnchors[nodeBase, default: [:]][name] = node
-        }
-        if let recursive = root["$recursiveAnchor"], case .bool(true) = recursive {
-            recursiveAnchors[nodeBase] = node
-        }
-        walkChildren(root, currentBase: nodeBase)
-    }
+    private mutating func register(_ root: JSONValue, initialBase: String, dialect: SchemaDialect) {
+        let node = Node(schema: root, base: base(for: root, in: initialBase, dialect: dialect))
+        baseToNode[node.base] = node
+        dialects[node.base] = dialect
+        // Also register the loaded URI, so a reference to it finds this
+        // document. The node's base has the root's own id applied, so nested
+        // references still resolve against the right one.
+        baseToNode[initialBase] = node
+        dialects[initialBase] = dialect
+        registerAnchors(of: node, dialect: dialect)
 
-    /// Recurses into `schema`'s children. A child that carries the dialect's
-    /// id keyword establishes a new base; only such children (and the root)
-    /// are recorded in `baseToNode`, so a base URI always maps to the node
-    /// that *establishes* it, not to every node that happens to inherit it.
-    private mutating func walkChildren(_ schema: JSONValue, currentBase: String) {
-        switch schema {
-        case .object(let entries):
-            for (_, value) in entries {
-                let nodeBase = base(for: value, in: currentBase)
-                let node = Node(schema: value, base: nodeBase)
-                if nodeBase != currentBase {
-                    baseToNode[nodeBase] = node
+        // An explicit stack, so that a deeply nested schema cannot exhaust
+        // the thread's.
+        var pending = [(schema: root, base: node.base, dialect: dialect)]
+        while let next = pending.popLast() {
+            for subschema in Self.subschemas(of: next.schema) {
+                guard case .object = subschema else { continue }
+                let node = Node(schema: subschema, base: base(for: subschema, in: next.base, dialect: next.dialect))
+                var dialect = next.dialect
+                if node.base != next.base {
+                    // A subschema with its own id is a resource, which may be
+                    // written in another dialect.
+                    dialect = SchemaDialect(of: subschema) ?? dialect
+                    baseToNode[node.base] = node
+                    dialects[node.base] = dialect
                 }
-                if let anchor = value["$anchor"], case .string(let name) = anchor {
-                    anchors[nodeBase, default: [:]][name] = node
-                }
-                if let name = fragmentAnchor(of: value) {
-                    anchors[nodeBase, default: [:]][name] = node
-                }
-                if let anchor = value["$dynamicAnchor"], case .string(let name) = anchor {
-                    dynamicAnchors[nodeBase, default: [:]][name] = node
-                }
-                if let recursive = value["$recursiveAnchor"], case .bool(true) = recursive {
-                    recursiveAnchors[nodeBase] = node
-                }
-                walkChildren(value, currentBase: nodeBase)
+                registerAnchors(of: node, dialect: dialect)
+                pending.append((subschema, node.base, dialect))
             }
-        case .array(let elements):
-            for element in elements {
-                let nodeBase = base(for: element, in: currentBase)
-                let node = Node(schema: element, base: nodeBase)
-                if nodeBase != currentBase {
-                    baseToNode[nodeBase] = node
-                }
-                if let anchor = element["$anchor"], case .string(let name) = anchor {
-                    anchors[nodeBase, default: [:]][name] = node
-                }
-                if let name = fragmentAnchor(of: element) {
-                    anchors[nodeBase, default: [:]][name] = node
-                }
-                if let anchor = element["$dynamicAnchor"], case .string(let name) = anchor {
-                    dynamicAnchors[nodeBase, default: [:]][name] = node
-                }
-                if let recursive = element["$recursiveAnchor"], case .bool(true) = recursive {
-                    recursiveAnchors[nodeBase] = node
-                }
-                walkChildren(element, currentBase: nodeBase)
-            }
-        default:
-            break
         }
     }
 
-    private func pointer(_ doc: Node, fragment: String) -> Node? {
-        var current = doc
-        // JSON pointer tokens may be empty (RFC 6901); percent-encoding is
-        // decoded before the RFC 6901 ~0/~1 unescaping.
-        let tokens = String(fragment.dropFirst()).split(separator: "/", omittingEmptySubsequences: false)
-        for raw in tokens {
-            let rawString = String(raw)
-            let percentDecoded = rawString.removingPercentEncoding ?? rawString
-            let token = percentDecoded.replacingOccurrences(of: "~1", with: "/")
-                .replacingOccurrences(of: "~0", with: "~")
+    /// The direct subschemas of `schema`.
+    ///
+    /// Only the places where the dialects hold a subschema are searched: an
+    /// `$id` or `$anchor` inside `enum`, `const`, `examples` or an unknown
+    /// keyword is plain data and identifies nothing.
+    private static func subschemas(of schema: JSONValue) -> [JSONValue] {
+        guard case .object(let entries) = schema else { return [] }
+        return entries.flatMap { keyword, value -> [JSONValue] in
+            switch SubschemaKeywords.kind[keyword] {
+            case .schema?: return value.elements ?? [value]
+            case .list?: return value.elements ?? []
+            case .map?:
+                guard case .object(let members) = value else { return [] }
+                return members.map(\.1)
+            case nil: return []
+            }
+        }
+    }
+
+    private mutating func registerAnchors(of node: Node, dialect: SchemaDialect) {
+        switch dialect {
+        case .draft07:
+            if let id = identifier(of: node.schema, dialect: dialect), let hash = id.firstIndex(of: "#") {
+                let name = String(id[id.index(after: hash)...])
+                if !name.isEmpty { anchors[node.base, default: [:]][name] = node }
+            }
+        case .v2019_09, .v2020_12:
+            if case .string(let name)? = node.schema["$anchor"] {
+                anchors[node.base, default: [:]][name] = node
+            }
+            if dialect == .v2020_12, case .string(let name)? = node.schema["$dynamicAnchor"] {
+                dynamicAnchors[node.base, default: [:]][name] = node
+            }
+            if dialect == .v2019_09, case .bool(true)? = node.schema["$recursiveAnchor"] {
+                recursiveAnchors[node.base] = node
+            }
+        }
+    }
+
+    /// Follows a JSON pointer from `document`. `fragment` is already
+    /// percent-decoded and starts with "/".
+    private func pointer(_ document: Node, fragment: String) -> Node? {
+        var current = document
+        // JSON pointer tokens may be empty (RFC 6901).
+        for raw in fragment.dropFirst().split(separator: "/", omittingEmptySubsequences: false) {
+            let token = raw.utf8.contains(UInt8(ascii: "~"))
+                ? raw.replacingOccurrences(of: "~1", with: "/").replacingOccurrences(of: "~0", with: "~") : String(raw)
+            let value: JSONValue
             switch current.schema {
-            case .object(let entries):
-                guard let entry = entries.first(where: { $0.0 == token }) else { return nil }
-                current = Node(schema: entry.1, base: base(for: entry.1, in: current.base))
+            case .object:
+                guard let member = current.schema[token] else { return nil }
+                value = member
             case .array(let elements):
-                guard let i = Int(token), i < elements.count else { return nil }
-                current = Node(schema: elements[i], base: base(for: elements[i], in: current.base))
+                // Digits only: `Int` also reads a sign.
+                guard token.utf8.allSatisfy({ (0x30...0x39).contains($0) }),
+                      let index = Int(token), index < elements.count else { return nil }
+                value = elements[index]
             default:
                 return nil
             }
+            current = Node(schema: value, base: base(for: value, in: current.base))
         }
         return current
     }
@@ -371,115 +338,23 @@ public struct SchemaResolver: Sendable {
     }
 }
 
-/// Resolves a relative URI reference against a base URI (RFC 3986 §5).
-///
-/// Handles absolute URIs (any scheme, including `urn:` and `file:`),
-/// protocol-relative refs, absolute-path refs, and relative refs resolved
-/// against the base's directory with dot-segment removal.
-func resolveURI(_ ref: String, against base: String) -> String {
-    // A reference with its own scheme is absolute: return it unchanged.
-    if hasScheme(ref) { return ref }
-
-    // Split the base into scheme+authority and path.
-    let baseParts = splitURI(base)
-    let (baseSchemeAuthority, basePath) = baseParts
-
-    // Protocol-relative ref: keep the base's scheme+authority.
-    if ref.hasPrefix("//") {
-        return baseSchemeAuthority + ref
-    }
-    // Absolute-path ref: replace the whole path.
-    if ref.hasPrefix("/") {
-        return baseSchemeAuthority + removeDotSegments(ref)
+/// The keywords that hold subschemas, in any supported dialect.
+private enum SubschemaKeywords {
+    enum Kind {
+        /// One schema (or, for `items`, also a list of them).
+        case schema
+        /// A list of schemas.
+        case list
+        /// An object whose values are schemas and whose keys are names.
+        case map
     }
 
-    // Relative ref: resolve against the base path's directory.
-    let dir = baseDirectory(basePath)
-    let merged = dir + ref
-    return baseSchemeAuthority + removeDotSegments(merged)
-}
-
-/// True if `uri` begins with a valid URI scheme (`scheme:`).
-private func hasScheme(_ uri: String) -> Bool {
-    var i = uri.startIndex
-    guard let first = uri.first, first.isLetter else { return false }
-    i = uri.index(after: i)
-    while i < uri.endIndex {
-        let c = uri[i]
-        if c == ":" { return true }
-        if c.isLetter || c.isNumber || c == "+" || c == "." || c == "-" {
-            i = uri.index(after: i)
-        } else {
-            return false
-        }
-    }
-    return false
-}
-
-/// Splits a URI into (scheme+authority, path). The path starts at the first
-/// "/" after the authority; if there is none, the path is empty.
-private func splitURI(_ uri: String) -> (String, String) {
-    // For hierarchical URIs (scheme://authority/path), the authority ends at
-    // the first "/" after the "://".
-    if let schemeColon = uri.range(of: "://") {
-        let afterAuthorityStart = uri.index(after: schemeColon.upperBound)
-        if let slash = uri[afterAuthorityStart...].firstIndex(of: "/") {
-            let schemeAuthority = String(uri[..<slash])
-            let path = String(uri[slash...])
-            return (schemeAuthority, path)
-        }
-        // No path; the whole URI is scheme+authority.
-        return (uri, "")
-    }
-    // Opaque URI (e.g. urn:...) or a bare path: no authority, no path split.
-    if uri.contains(":") {
-        // Opaque URI with a scheme (urn:, tag:). Treat the whole thing as the
-        // base; there is no path to resolve against.
-        return (uri, "")
-    }
-    // No scheme; the whole string is a path.
-    return ("", uri)
-}
-
-/// The directory portion of a path: everything up to and including the last
-/// "/". If the path has no "/", the directory is "/".
-private func baseDirectory(_ path: String) -> String {
-    guard let lastSlash = path.lastIndex(of: "/") else { return "/" }
-    return String(path[...lastSlash])
-}
-
-/// Removes dot-segments from a path (RFC 3986 Appendix C).
-private func removeDotSegments(_ path: String) -> String {
-    var output = ""
-    var input = path
-    while !input.isEmpty {
-        if input.hasPrefix("../") {
-            input = String(input.dropFirst(3))
-        } else if input.hasPrefix("./") {
-            input = String(input.dropFirst(2))
-        } else if input.hasPrefix("/./") {
-            input = "/" + String(input.dropFirst(3))
-        } else if input == "/." {
-            input = "/"
-        } else if input.hasPrefix("/../") {
-            input = "/" + String(input.dropFirst(4))
-            if let lastSlash = output.lastIndex(of: "/") {
-                output = String(output[..<lastSlash])
-            }
-        } else if input == ".." {
-            input = ""
-            if let lastSlash = output.lastIndex(of: "/") {
-                output = String(output[..<lastSlash])
-            }
-        } else {
-            if let slash = input.firstIndex(of: "/") {
-                output += String(input[...slash])
-                input = String(input[input.index(after: slash)...])
-            } else {
-                output += input
-                input = ""
-            }
-        }
-    }
-    return output
+    static let kind: [String: Kind] = [
+        "additionalItems": .schema, "additionalProperties": .schema, "contains": .schema, "contentSchema": .schema,
+        "else": .schema, "if": .schema, "items": .schema, "not": .schema, "propertyNames": .schema,
+        "then": .schema, "unevaluatedItems": .schema, "unevaluatedProperties": .schema,
+        "allOf": .list, "anyOf": .list, "oneOf": .list, "prefixItems": .list,
+        "$defs": .map, "definitions": .map, "dependencies": .map, "dependentSchemas": .map,
+        "patternProperties": .map, "properties": .map,
+    ]
 }

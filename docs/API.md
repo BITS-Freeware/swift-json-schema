@@ -7,7 +7,7 @@ keyword or by an explicit dialect.
 ## Types
 
 - **`JSONValue`** — the JSON value type. Parse with `JSONValue.parse(_:)` and
-  serialize with `JSONValue.serialize(_:pretty:)`.
+  serialize with `JSONSerializer.serialize(_:pretty:)`.
 - **`SchemaDialect`** — `.draft07`, `.v2019_09`, `.v2020_12`.
 - **`SchemaResolver`** — resolves `$ref`/`$id`/anchors. Build one per root
   schema, optionally with external documents.
@@ -86,15 +86,28 @@ an assertion, pass `validateFormats: true`:
 let validator = Validator(resolver: resolver, dialect: .v2020_12, validateFormats: true)
 ```
 
-Format assertions only fire when the schema's metaschema enables the
-format-assertion vocabulary. Supported formats: date-time, date, time,
-duration, email, idn-email, hostname, idn-hostname, ipv4, ipv6, ip-address,
+The choice is yours, whatever the schema's `$vocabulary` says. To follow the
+metaschema instead, pass `resolver.formatAssertionEnabled(root: schema)`.
+Unknown formats never fail. Supported formats: date-time, date, time,
+duration, email, idn-email, hostname, idn-hostname, ipv4, ipv6,
 uri, uri-reference, iri, iri-reference, uri-template, json-pointer,
-relative-json-pointer, uuid, regex.
+relative-json-pointer, uuid, regex, and the older color, host-name, and
+ip-address.
+
+## Broken schemas and limits
+
+`validate` returns `false` when it could not finish. `validateChecked` throws
+a `ValidationLimitError` instead: `.unresolvedReference` when a `$ref`,
+`$dynamicRef`, or `$recursiveRef` names a schema the resolver does not know,
+`.unusablePattern` when a pattern is not a valid ECMA-262 regular expression,
+and `.depthExceeded`, `.regexTimedOut`, or `.regexInputTooLong` when a limit of
+`ValidationLimits` was reached. The basic and detailed outputs list the same
+failures as errors.
 
 ## External documents
 
-Pass additional documents to the resolver, keyed by their base URI:
+Nothing is ever fetched. Pass additional documents to the resolver, keyed by
+their base URI:
 
 ```swift
 let external: [String: JSONValue] = [

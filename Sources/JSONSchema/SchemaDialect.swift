@@ -8,21 +8,23 @@ public enum SchemaDialect: Sendable {
     case v2019_09
     case v2020_12
 
-    /// The keyword that changes the base URI in this dialect.
-    /// Draft-07 uses `id`; 2019-09 and 2020-12 use `$id`. The test suite
-    /// also uses `$id` in draft-07 tests (compatibility "6"), so we accept
-    /// both keywords in all dialects.
-    var idKeyword: String {
-        switch self {
-        case .draft07: return "id"
-        case .v2019_09, .v2020_12: return "$id"
+    /// The dialect that `schema` declares with `$schema`, or nil when it
+    /// declares none or one that this library does not know.
+    init?(of schema: JSONValue) {
+        guard case .object = schema, case .string(let uri)? = schema["$schema"] else { return nil }
+        switch uri.hasSuffix("#") ? String(uri.dropLast()) : uri {
+        case "http://json-schema.org/draft-07/schema": self = .draft07
+        case "https://json-schema.org/draft/2019-09/schema": self = .v2019_09
+        case "https://json-schema.org/draft/2020-12/schema": self = .v2020_12
+        default: return nil
         }
     }
 
-    /// All keywords that change the base URI in this dialect.
+    /// The keywords that change the base URI in this dialect. Draft-07 uses
+    /// `$id`; `id`, the keyword of draft-04, is accepted there too.
     var idKeywords: [String] {
         switch self {
-        case .draft07: return ["id", "$id"]
+        case .draft07: return ["$id", "id"]
         case .v2019_09, .v2020_12: return ["$id"]
         }
     }
