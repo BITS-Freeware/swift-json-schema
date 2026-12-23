@@ -7,6 +7,32 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The basic and detailed outputs agree with `validate`. They ignored
+  `minItems`, `maxItems`, `uniqueItems`, `maxContains`, `dependentRequired`,
+  `unevaluatedItems`, and `unevaluatedProperties`, and listed errors of
+  subschemas that may fail, such as the one in `not`.
+- Schemas no longer crash validation with a negative array index in a `$ref`
+  (`#/prefixItems/-1`) or an identifier without a path (`http://`), and the
+  default limits now really fit a 512 KB thread stack in release builds.
+- Patterns have their ECMA-262 meaning instead of ICU's: `$` does not match
+  before a final line break, `\d`, `\w`, and `\b` are ASCII, `[[a]` and `[a&&b]`
+  are plain classes, and ICU-only syntax such as `\A`, `(?i)`, and `a++` is
+  refused. An empty pattern matches everything.
+- Formats follow their specifications: 496 more optional tests of the official
+  suite pass (3,144 of 3,148). New or rewritten checks cover internationalized
+  hostnames (IDNA 2008), IRIs, URI templates, durations, leap seconds, and
+  e-mail addresses, and no format accepts digits or letters outside ASCII
+  where its grammar has none.
+- `$ref` is resolved as RFC 3986 says, and an `$id` inside `const`, `enum`, or
+  an unknown keyword is no longer taken for an identifier. A subschema with
+  its own `$schema` is evaluated in that dialect.
+- `$ref` next to `$dynamicRef` or `$recursiveRef`: both apply.
+- Draft-07 schemas ignore keywords that came later, such as
+  `dependentRequired` and `minContains`.
+- The JSON parser refuses unescaped control characters in strings and
+  malformed `\u` escapes such as `\u+123`.
+- Validating an object with many members takes linear time.
+
 - Out-of-range numeric keywords (`maxLength: 1e999` and similar) no longer
   crash; they are clamped (`JSONNumber.clampedInt`).
 - The parser has a nesting limit (`JSONParser(maxDepth:)`, default 512) and
@@ -36,6 +62,11 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `ValidationLimitError.unresolvedReference`: `validateChecked` throws it when
+  a reference names an unknown schema. `validate` returns `false`, as before.
+- `ValidationChild.isRequired`: whether a failure of the child counts against
+  its parent.
+
 - `ValidationLimits`, `ValidationLimitError`, `Validator.validateChecked`,
   `JSONNumber.clampedInt`; `JSONValue` and `JSONNumber` are `Hashable`;
   `JSONParseError` is `Sendable` and `Equatable`.
@@ -44,6 +75,9 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Licence notice for the vendored test suite; a Swift 5.10 CI job.
 
 ### Changed
+
+- `ValidationResult.allErrors` is empty for a valid result and leaves out
+  branches that did not have to match.
 
 - README: states the measured conformance result, Swift 5.10 or later, an
   install snippet and a quick start that does not use a test host as the base.

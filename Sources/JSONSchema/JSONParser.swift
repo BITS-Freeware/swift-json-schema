@@ -204,8 +204,7 @@ public struct JSONParser: Sendable {
                         guard index + 4 <= scalars.count else {
                             throw error("truncated unicode escape")
                         }
-                        let hex = String(scalars[index..<index + 4].map { Character($0) })
-                        guard let code = UInt32(hex, radix: 16) else {
+                        guard let code = hexValue(at: index) else {
                             throw error("invalid unicode escape")
                         }
                         index += 4
@@ -214,8 +213,7 @@ public struct JSONParser: Sendable {
                             if index + 6 <= scalars.count
                                 && scalars[index] == "\\"
                                 && scalars[index + 1] == "u" {
-                                let hex2 = String(scalars[index + 2..<index + 6].map { Character($0) })
-                                if let low = UInt32(hex2, radix: 16),
+                                if let low = hexValue(at: index + 2),
                                    (0xDC00...0xDFFF).contains(low) {
                                     let scalar = 0x10000
                                         + ((code - 0xD800) << 10)
@@ -239,11 +237,28 @@ public struct JSONParser: Sendable {
                         throw error("invalid escape character")
                     }
                     index += 1
+                } else if c.value < 0x20 {
+                    throw error("unescaped control character in string")
                 } else {
                     result.unicodeScalars.append(c)
                     index += 1
                 }
             }
+        }
+
+        /// The value of the four hex digits at `start`, or nil. `UInt32`'s own
+        /// parser would also accept a sign.
+        func hexValue(at start: Int) -> UInt32? {
+            var value: UInt32 = 0
+            for scalar in scalars[start..<start + 4] {
+                switch scalar.value {
+                case 0x30...0x39: value = value << 4 | (scalar.value - 0x30)
+                case 0x41...0x46: value = value << 4 | (scalar.value - 0x37)
+                case 0x61...0x66: value = value << 4 | (scalar.value - 0x57)
+                default: return nil
+                }
+            }
+            return value
         }
 
         mutating func parseNumber() throws -> JSONValue {

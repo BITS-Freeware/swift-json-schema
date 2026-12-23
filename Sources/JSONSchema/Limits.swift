@@ -37,6 +37,9 @@ public enum ValidationLimitError: Error, Equatable, CustomStringConvertible, Sen
     case regexTimedOut(seconds: Double)
     /// A string was longer than `ValidationLimits.maxRegexInputLength`.
     case regexInputTooLong(limit: Int)
+    /// A `$ref`, `$dynamicRef` or `$recursiveRef` names a schema that
+    /// `SchemaResolver` does not know.
+    case unresolvedReference(String)
 
     public var description: String {
         switch self {
@@ -44,6 +47,16 @@ public enum ValidationLimitError: Error, Equatable, CustomStringConvertible, Sen
         case .unusablePattern(let p): return "unusable regular expression: \(p)"
         case .regexTimedOut(let seconds): return "regular expression match took longer than \(seconds) seconds"
         case .regexInputTooLong(let limit): return "string longer than \(limit) is too long for a regular expression"
+        case .unresolvedReference(let ref): return "unresolvable reference \(ref)"
+        }
+    }
+
+    /// The keyword that the detailed output reports the failure under.
+    var keyword: String {
+        switch self {
+        case .depthExceeded: return "depth"
+        case .unusablePattern, .regexTimedOut, .regexInputTooLong: return "pattern"
+        case .unresolvedReference: return "$ref"
         }
     }
 }
@@ -62,7 +75,8 @@ struct ScalarKey: Hashable, Sendable {
     init(_ value: String) { self.value = value }
     static func == (a: ScalarKey, b: ScalarKey) -> Bool { a.value.utf8.elementsEqual(b.value.utf8) }
     func hash(into hasher: inout Hasher) {
-        for byte in value.utf8 { hasher.combine(byte) }
+        var value = value
+        value.withUTF8 { hasher.combine(bytes: UnsafeRawBufferPointer($0)) }
     }
 }
 
@@ -84,7 +98,7 @@ final class RegexCache: @unchecked Sendable {
             return hit
         }
         lock.unlock()
-        let compiled = try? NSRegularExpression(pattern: pattern)
+        let compiled = ECMAPattern.translate(pattern).flatMap { try? NSRegularExpression(pattern: $0) }
         lock.lock()
         if entries.count >= Self.capacity { entries.removeAll() }
         entries[ScalarKey(pattern)] = compiled

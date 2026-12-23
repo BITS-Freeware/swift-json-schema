@@ -42,5 +42,20 @@ Observations:
   the basic/detailed outputs (`validateBasic`, `validateDetailed`) walk the
   whole schema and are slower by design, since they collect every error.
 
-These figures are a baseline for v0.1.0. Re-run the benchmark after any
+## After v0.1.0
+
+The same workloads before and after the single evaluation of
+`docs/decisions/0007-one-evaluation.md`, on one Linux machine (so compare the
+columns with each other, not with the table above):
+
+| Workload     | before, ns/op | after, ns/op |
+|--------------|---------------|--------------|
+| flat-object  | 3,396         | 2,708        |
+| nested-ref   | 27,148        | 25,541       |
+| formats      | 4,837         | 2,307        |
+
+An object with 100,000 members validates in about 0.2 s; it took minutes when
+each lookup started from the first member.
+
+The figures in the first table are a baseline for v0.1.0. Re-run the benchmark after any
 change that touches the hot path and record the delta here.

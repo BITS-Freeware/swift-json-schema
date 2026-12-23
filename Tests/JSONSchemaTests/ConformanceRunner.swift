@@ -191,6 +191,7 @@ enum Conformance {
     static func outcome() throws -> Outcome {
         let files = try loadFiles()
         var lines: [String] = []
+        var optionalFailures: [String] = []
         lines.append("JSON Schema Test Suite (vendored) - conformance report")
         var result = Outcome(report: "")
         for file in files {
@@ -214,8 +215,9 @@ enum Conformance {
                         let actual = validator.validate(test.data, schema: testCase.schema, base: SchemaResolver.defaultBase)
                         if actual == test.valid {
                             passed += 1
-                        } else if file.isRequired {
-                            result.requiredFailures.append("\(file.name) [\(dialect.name)] \(testCase.description) / \(test.description): expected \(test.valid), got \(actual)")
+                        } else {
+                            let failure = "\(file.name) [\(dialect.name)] \(testCase.description) / \(test.description): expected \(test.valid), got \(actual)"
+                            if file.isRequired { result.requiredFailures.append(failure) } else { optionalFailures.append("  " + failure) }
                         }
                     }
                 }
@@ -234,6 +236,7 @@ enum Conformance {
         }
         lines.append("")
         lines.append("REQUIRED: \(result.requiredPassed)/\(result.requiredTotal) passed")
+        lines += optionalFailures
         lines.append("OPTIONAL: \(result.optionalPassed)/\(result.optionalTotal) passed")
         lines.append("TOTAL: \(result.requiredPassed + result.optionalPassed)/\(result.requiredTotal + result.optionalTotal) passed")
         result.report = lines.joined(separator: "\n")
@@ -257,7 +260,7 @@ final class ConformanceRunner: XCTestCase {
     /// The optional-test pass count measured when this check was added
     /// (see README). Raise it when optional coverage improves; it must never
     /// drop.
-    static let optionalBaseline = 2648
+    static let optionalBaseline = 3144
     /// The number of required cases run when this check was added; a lower
     /// total means cases are being skipped.
     static let requiredFloor = 3177

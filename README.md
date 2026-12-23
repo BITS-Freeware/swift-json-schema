@@ -1,8 +1,10 @@
 # swift-json-schema
 
-A JSON Schema validator for Swift (draft 2020-12, plus draft-07 and 2019-09). Works on macOS, iOS and Linux with Swift 5.10 or later.
+A JSON Schema validator for Swift (draft 2020-12, plus draft-07 and 2019-09). Works on macOS, iOS, and Linux with Swift 5.10 or later.
 
-Conformance: every required test of the vendored official JSON Schema Test Suite passes in all three dialects (3,177 of 3,177). Tests in the `optional/` directory and the top-level `format-*` files (which also hold some annotation-only cases) count as optional and are only partly covered: 2,648 of 3,148 pass. The conformance test fails if a required case fails or the optional count drops. Regular expressions use ICU, not ECMA-262, so a few `pattern` edge cases differ.
+Conformance: every required test of the vendored official JSON Schema Test Suite passes in all three dialects (3,177 of 3,177). Tests in the `optional/` directory and the top-level `format-*` files (which also hold some annotation-only cases) count as optional: 3,144 of 3,148 pass. The four that fail are draft-07 cases that treat `contentMediaType` and `contentEncoding` as assertions, which that draft leaves to the implementation; here they are annotations. The conformance test fails if a required case fails or the optional count drops.
+
+Patterns are ECMA-262 regular expressions, as the specification asks: `^` and `$` match only at the ends, `\d` and `\w` are ASCII, and syntax that only ICU has is refused.
 
 ## Installation
 
@@ -30,7 +32,9 @@ let ok = validator.validate(instance, schema: schema, base: SchemaResolver.defau
 
 The schema is given twice: to `SchemaResolver` (which indexes `$id`, `$anchor`
 and `$ref` targets) and to `validate`. `validate` returns `false` when a limit
-stops it (see below); `validateChecked` throws `ValidationLimitError` instead.
+stops it (see below) or a `$ref` leads nowhere; `validateChecked` throws
+`ValidationLimitError` instead, which tells a broken schema from an invalid
+instance.
 
 ## Untrusted input
 
