@@ -9,7 +9,7 @@ Patterns are ECMA-262 regular expressions, as the specification asks: `^` and `$
 ## Installation
 
 ```swift
-.package(url: "https://github.com/BITS-Freeware/swift-json-schema.git", from: "0.1.0"),
+.package(url: "https://github.com/BITS-Freeware/swift-json-schema.git", from: "0.2.0"),
 // and in your target:
 .product(name: "JSONSchema", package: "swift-json-schema"),
 ```
@@ -61,4 +61,4 @@ Three output modes are available: flag (`validate -> Bool`), basic
 - `docs/PERF.md` — performance notes and how to run the benchmark.
 - `CHANGELOG.md` — release notes.
 
-Status: v0.1.0. See `ROADMAP.md` and `STATUS.md`. License: MIT.
+Status: v0.2.0. See `ROADMAP.md` and `STATUS.md`. License: MIT.
