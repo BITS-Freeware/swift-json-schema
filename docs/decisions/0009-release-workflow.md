@@ -18,6 +18,9 @@ a release by hand.
 
 - Merging a new version into `CHANGELOG.md` releases it, so a version gets its own
   pull request, and approving that merge approves the release.
+- Only the commit that added the version can publish it, so a later merge can't
+  slip into the release. If that commit's checks never passed, run them again.
+- A version heading that the script can't read fails the release job.
 - Published tags can't be moved or deleted. A mistake is fixed by the next version.
 - The job has `contents: write` and uses only the repository's own token. All
   other workflow permissions stay read-only.
