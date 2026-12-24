@@ -19,6 +19,7 @@ The agent that builds this runs on a model that reads about 65,000 tokens at a t
 - Never skip, disable or loosen a test or check to get green. Never edit the vendored conformance data except to update it from upstream, and say so in the commit.
 - Commit in small steps with clear messages. Never force-push or rewrite pushed history, and never delete `main`.
 - Add a dependency only when the gain is clear, from a well-known, maintained project with a permissive license, and record it in `docs/decisions/`.
+- Release only by merging a new version into `CHANGELOG.md`, in its own pull request: `.github/workflows/release.yml` then tags and publishes it. Never push a version tag or create a release by hand.
 - Record each significant decision in `docs/decisions/NNNN-<slug>.md` (Context, Decision, Consequences).
 - When something needs a person (an account, a key, a judgment call), list it under "Needs the Maintainer" in `STATUS.md` and keep going with the next thing you can do. Never stop to ask.
 
