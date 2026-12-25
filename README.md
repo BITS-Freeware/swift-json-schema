@@ -62,3 +62,7 @@ Three output modes are available: flag (`validate -> Bool`), basic
 - `CHANGELOG.md` — release notes.
 
 Status: v0.2.0. See `ROADMAP.md` and `STATUS.md`. License: MIT.
+
+## Web Pages
+
+- [swift-json-schema on bristleconeit.com](https://bristleconeit.com/freeware/swift-json-schema/): what it does, how to install it, and the release notes
